@@ -1,4 +1,4 @@
-"""Internal integrated RC. Never pick binaries from a game directory."""
+"""HEAF player build. Never pick binaries from a game directory."""
 import hashlib, os, shutil, subprocess, re, json
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
@@ -8,7 +8,7 @@ def compile_setup(out,number,fixture=None):
     cfg=json.loads(channel.read_text('utf-8-sig')) if channel.exists() else {}
     repo=cfg.get('repository','')
     key=cfg.get('publicKey','')
-    if cfg and (not re.fullmatch('[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]+',repo) or not re.fullmatch('<RSAKeyValue><Modulus>[a-zA-Z0-9+/=]+</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>',key)):
+    if channel.exists() and (not re.fullmatch('[A-Za-z0-9_-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]+',repo) or not re.fullmatch('<RSAKeyValue><Modulus>[a-zA-Z0-9+/=]+</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>',key)):
         raise ValueError('invalid release channel')
     flags=[] if not fixture else ['/define:FIXTURE']
     def digest(file):
@@ -24,7 +24,7 @@ def package():
     general=ROOT/'src/general'
     core=general/'src/build/hoi4_perf_accel.dll'
     data=core.read_bytes()
-    required=[b'1.2.3-player.203',b'Winter180_Front',b'Optional_LandPool',b'HQ184_ResidualPlacement',b'HQ126Damage',b'HQ126Units',b'WinterDelete',b'[HEAF] Optional adapter bound']
+    required=[b'HOI4 Engine Acceleration & Fixes',b'1.0.0',b'Winter180_Front',b'Optional_LandPool',b'HQ184_ResidualPlacement',b'HQ126Damage',b'HQ126Units',b'WinterDelete',b'[HEAF] Optional adapter bound']
     forbidden=[b'-private',b'hlym_hq',b'HLYM_SUPPLY_TRACE',b'HLYM-Perf-HQ198',b'HLYM-Research-Private']
     if not all(x in data for x in required) or any(x in data for x in forbidden):raise ValueError('unexpected core identity')
     revision=int((ROOT/'installer/revision.txt').read_text('ascii'))

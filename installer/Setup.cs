@@ -50,7 +50,7 @@ static partial class Setup {
         bool remove=action=="remove",scan=action=="check";
         Need(scan||remove||action=="disable"||action=="daily"||action=="install"||action=="update","参数：install / update / check / remove");
         root=Path.GetFullPath(dir);
-        Console.WriteLine("HOI4 引擎加速与综合修复 • 安装器 "+number+"\n"+root);
+        Console.WriteLine("HOI4 引擎加速与综合修复 v1.0.0 • 安装器 "+number+"\n"+root);
         if(action=="disable"){
             if(!Authorized()){Console.WriteLine("该目录未授权自动更新。");return 0;}
             Console.Write("输入 YES 取消自动更新：");
@@ -108,7 +108,10 @@ static partial class Setup {
             Need(!repair&&extra.Length==0,"检测到第三方文件或安装变化，请手动检查冲突。");
         }
         if(daily||(action=="update"&&channel&&installed>=number)){
-            if(!Download(installed))return 0;
+            try{if(!Download(installed))return 0;}
+            catch(System.Net.WebException){
+                throw new IOException("暂时无法获取新版，当前安装未更改。请稍后重试，或从新版完整安装包运行更新.bat。");
+            }
         }
         string[] src={Path.Combine(pkg,"payload","version.dll"),Path.Combine(pkg,"payload","hoi4_perf_accel.dll")};
         if(!remove){
@@ -173,7 +176,12 @@ static partial class Setup {
             throw;
         }
         if(affected.Count!=0)Console.WriteLine("已由本组件接管，原文件已备份："+String.Join("；",affected));
-        Console.WriteLine("完成。事务目录："+work);
+        if(remove)Console.WriteLine("卸载成功。");
+        else if(action=="update"||daily)Console.WriteLine("更新成功！下次启动游戏时将自动加载新版本。");
+        else {
+            Console.WriteLine("安装成功！\n感谢使用 HOI4 引擎加速与综合修复。");
+            Console.WriteLine("插件将在下次启动游戏时自动加载。");
+        }
         return 0;
     }
 
@@ -200,7 +208,10 @@ static partial class Setup {
                 int result=Run("install",dir);if(result!=0)return result;
                 Console.WriteLine("已安装。是否授权当前用户每日检查 GitHub "+Channel.Repo+" 的签名更新？");
                 Console.Write("创建计划任务并自动更新两个 DLL。输入 AUTO 授权，其他输入仅保留安装：");
-                if(Console.ReadLine()=="AUTO")Enable();else Console.WriteLine("未新增授权。");
+                if(Console.ReadLine()=="AUTO"){
+                    try{Enable();}
+                    catch(Exception e){Console.Error.WriteLine("安装已完成，但自动更新设置失败。可使用更新.bat 手动更新。"+e.Message);return 3;}
+                }else Console.WriteLine("未新增授权。");
                 return 0;
             }
         }catch(Exception e){Console.Error.WriteLine(e.Message);return 3;}

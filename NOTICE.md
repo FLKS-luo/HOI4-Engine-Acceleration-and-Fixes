@@ -1,7 +1,19 @@
-﻿# 来源与许可｜2026-12-24
+﻿# HEAF v1.0.0 · 来源与许可 / Credits and notices
 
-本候选基于 nsYW/HOI4-Perf-Accelerator v1.2.3 的源文件及 SDK 独立构建，非上游发行包。保留上游署名。相对于上游，修改了玩家版本标识、空军评分乘法截断顺序、小时循环与脚本查询入口，加入可选的单局通信、陆军调度与战斗联动，另有安装和更新工具。
+2026-12-24 · FLKS-luo
 
-上游主项目 MIT，algo_core、sig_engine、engine_core、clausewitz_kit 附 GPLv3；libdeflate、mimalloc、zlib-ng 各保留其许可。许可文本在源码 src/general 下相应目录及玩家包 licenses 中。集成核心按 GPLv3 的对应源码要求准备，不能仅以 MIT 发布。完整 GPLv3 见 licenses/sdk/engine_core/LICENSE。此软件不提供担保。
+本项目基于 nsYW/HOI4-Perf-Accelerator v1.2.3 的源码和配套 SDK 独立构建，不是上游发行包。修改涉及玩家版标识、空军评分的数值截断顺序、小时循环、脚本查询、可选模组通信、陆军调度与战斗联动，并增加安装、还原和签名更新工具。
 
-本次为内部验收，尚未公开发行。正式发行时须对接收者提供同一版本的完整对应源码及构建步骤，并核对新增代码的许可、上游授权与发布权。独立研发仓库、个人 DLL、研究存档、凭据和签名私钥均不得随包分发。
+This is an independent build based on nsYW/HOI4-Perf-Accelerator v1.2.3 and its SDKs. Changes include version identification, rounding order in air scoring, hourly and script integration, optional mod support, land command and combat integration, installation, recovery and signed updates.
+
+| 组件 / Component | 许可文本 / License in the source tree |
+| --- | --- |
+| Upstream project (MIT) | `src/general/LICENSE` |
+| algo_core, sig_engine, engine_core, clausewitz_kit (GPLv3) | `src/general/sdk/<component>/LICENSE` |
+| libdeflate | `src/general/src/third_party/libdeflate/COPYING` |
+| mimalloc | `src/general/src/third_party/mimalloc/LICENSE` |
+| zlib-ng | `src/general/src/third_party/zlib-ng/LICENSE.md` |
+
+玩家包在 `licenses/` 下保留对应许可文本。集成核心包含 GPLv3 组件，不可只按上游 MIT 许可分发。对应版本的源码与构建步骤随发行提供，见源码包内的 `BUILD.md`。软件不提供担保。
+
+The Windows package includes the original notices under `licenses/`. The integrated core includes GPLv3 components; the upstream MIT license alone does not cover the combination. See the matching release source archive and `BUILD.md` for rebuild instructions. This software comes without warranty.

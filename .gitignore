@@ -1,0 +1,15 @@
+/build/
+/dist/
+*.dll
+*.exe
+*.obj
+*.pdb
+*.zip
+*.log
+*.hoi4
+*.bin
+*.ini
+*.env
+__pycache__/
+.vs/
+/src/general/src/build/

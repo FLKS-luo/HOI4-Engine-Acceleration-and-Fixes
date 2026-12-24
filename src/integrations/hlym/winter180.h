@@ -1,0 +1,225 @@
+#pragma once
+#include <windows.h>
+#include <intrin.h>
+#include <initializer_list>
+#include <cstdint>
+#include <cstring>
+#include <atomic>
+#include "hlym92.h"
+
+// Postern player integration. This is a simulation-hour ledger, never a list of retained CArmy pointers.
+namespace winter180 {
+using A=uintptr_t; using U=uint32_t; using I=int64_t;
+struct Rule { U refill, duration, rest, reload, chance; };
+inline constexpr Rule rules[]={{7,24,30,30,40},{5,36,30,20,50},{3,48,30,10,60},
+                               {2,72,15,5,75},{1,240,5,1,90},{0,0,0,0,100}};
+struct Unit { A key; U org,until,lock,shot; bool queued,dead; U damageReady,deleteReady; };
+struct Report { U pulses,rows,locks,blocked,refills,fired,hits,empty,deleted,errors; };
+inline Report stats{};
+struct Protection { U transferReady,damage,deletion,transfer,mixed; };
+inline Protection protections{};
+inline bool sites182=false;
+
+inline Unit table[65536]{};
+inline SRWLOCK mutex=SRWLOCK_INIT;
+struct Guard { Guard(){AcquireSRWLockExclusive(&mutex);} ~Guard(){ReleaseSRWLockExclusive(&mutex);} };
+inline U now,stamp,ger,epoch,tier=6,randomState;
+inline A image;
+inline std::atomic<bool> running{},installed{};
+using Setter=void(__fastcall*)(A,I);
+inline Setter setOrg;
+template<class T> inline T get(A p,U off){T x;std::memcpy(&x,(const void*)(p+off),sizeof x);return x;}
+inline bool army(A p){return p&&get<A>(p,0)==image+0x29e33c8&&!get<U>(p,8);}
+inline bool ours(A p){return get<U>(p,0x1d8)==ger&&get<U>(p,0x1e0)==ger;}
+inline Unit* slot(A k,bool create){
+ if(k<2)return nullptr;
+ U i=U(((k^(k>>32))*11400714819323198485ull)>>48);
+ Unit* hole=nullptr;
+ for(U n=0;n<65536;++n,i=(i+1)&65535){
+  Unit& v=table[i]; if(v.key==k)return &v;
+  if(v.key==1&&!hole)hole=&v;
+  if(!v.key){if(!hole)hole=&v;break;}
+ }
+ if(!create)return nullptr;
+ if(!hole){++stats.errors;return nullptr;}
+ *hole={k};return hole;
+}
+inline Unit* state(A u,bool create=true){return slot(get<A>(u,24),create);}
+inline U draw(U n){
+ U x=randomState;
+ do {x^=x<<13;x^=x>>17;x^=x<<5;}while(x>UINT32_MAX-UINT32_MAX%n);
+ randomState=x;return (x-1)%n;
+}
+inline bool active(){return running&&tier<=5&&stamp&&now>=stamp&&now-stamp<=24&&!stats.errors;}
+inline void reset(U gen,U t){
+ std::memset(table,0,sizeof table);stats={};protections={};epoch=gen;stamp=ger=0;tier=6;randomState=t|1u;
+}
+// Single-player simulation only; each selected victim is a distinct debit.
+inline constexpr U damageDays[]={7,5,3,2,1}, lossDays[]={30,20,15,7,3};
+inline bool eligible182(){return sites182&&installed&&active()&&tier<5&&ger;}
+inline bool spend182(U& ready,U days,U& count){
+ if(now<ready)return false;
+ ready=now+24*days;++count;return true;
+}
+inline bool individual182(A u,bool deletion){
+ Guard guard;
+ if(!sites182||!active()||!army(u)||!ours(u)||get<I>(u,0x420)<=0)return false;
+ auto v=state(u);
+ if(!v||v->queued||v->dead)return false;
+ if(tier==5)return true;
+ return deletion?spend182(v->deleteReady,lossDays[tier],protections.deletion)
+                :spend182(v->damageReady,damageDays[tier],protections.damage);
+}
+inline bool deleteSite182(U pc,unsigned char refund,unsigned char direct){
+ return pc==0x36e3c0&&!refund&&direct==1;
+}
+inline bool transfer182(U origin,U armies,bool mixed){
+ Guard guard;
+ if(!sites182||!active()||origin!=ger||!armies||armies>16384)return false;
+ if(tier!=5&&!spend182(protections.transferReady,lossDays[tier],protections.transfer))return false;
+ if(mixed)++protections.mixed; // subset of all blocked army transfers
+ return true;
+}
+inline bool signal(int level){
+ Guard guard;
+ if(!installed||!running||!ger||stats.errors)return false;
+ if(level==-1)return active();
+ if(level<0||level>6)return false;
+ tier=U(level);stamp=now;++stats.pulses;return active();
+}
+inline void restore(A u,Unit& v){
+ if(v.dead||v.queued||get<I>(u,0x420)<=0||(tier!=5&&now<v.org))return;
+ A s=get<A>(u,0x138); if(!s)return;
+ I cap=get<I>(s,0x280),org=get<I>(u,0x428);
+ if(cap<=0||org<0||org>(cap-1)/20)return;
+ setOrg(u,cap);
+ if(get<I>(u,0x428)!=cap){++stats.errors;return;}
+ v.org=now+rules[tier].refill*24;++stats.refills;
+}
+inline bool shield(Unit& v){
+ if(tier==5)return true;
+ if(now>=v.lock){
+  v.until=now+rules[tier].duration;v.lock=v.until+24*rules[tier].rest;++stats.locks;
+ }
+ return now<v.until;
+}
+inline void census(A gs){
+ A list=get<A>(gs,0x310);U n=get<U>(gs,0x31c);
+ if(!list||n>8192)return;
+ for(U i=0;i<n;++i){
+  A c=get<A>(list,i*8);if(!c||get<U>(c,8)!=ger)continue;
+  A units=get<A>(c,0x290);U m=get<U>(c,0x29c);if(!units||m>16384)return;
+  for(U j=0;j<m;++j){
+   A u=get<A>(units,j*8);if(!army(u)||!ours(u))continue;
+   if(auto v=state(u))restore(u,*v);
+  }
+  return;
+ }
+}
+inline void begin(A gs,U gen,bool (*allowed)(A,U)=nullptr){
+ Guard guard;running=false;
+ if(!installed||!gs||get<A>(image,0x33ee030)!=gs||(get<unsigned char>(gs,0xc0)&1)||get<U>(gs,0x104)>1)return;
+ U t=get<U>(gs,0x468);if(!t)return;
+ if(epoch!=gen||t<now||t-now>1)reset(gen,t);
+ now=t;
+ if(!ger){
+  U count=get<U>(gs,0x364);if(count>8192)return;
+  for(U j=1;j<count;++j)if(hlym92::german((const uint8_t*)gs,j)){ger=j;break;}
+ }
+ if(allowed&&ger&&!allowed(gs,ger)){stamp=0;tier=6;return;}
+ running=ger!=0;
+ if(active())census(gs);
+}
+inline void removal(A u,bool deleting){
+ if(!installed||!army(u))return;
+ Guard guard;auto v=state(u,!deleting&&active());if(!v)return;
+ if(deleting){if(v->dead)++stats.deleted;*v={1};}
+ else v->queued=true;
+}
+inline bool legal(A u){
+ if(!army(u)||get<unsigned char>(u,0x24c)||get<I>(u,0x420)<=0||get<I>(u,0x428)<=0)return false;
+ auto v=state(u,false);return !v||(!v->queued&&!v->dead);
+}
+struct Front { A data; U n;
+ A at(U i)const{return get<A>(data,i*8);}
+ bool contains(A u)const{for(U i=0;i<n;++i)if(at(i)==u)return true;return false;}
+};
+inline Front front(A side){return {get<A>(side,0xe8),get<U>(side,0xf4)};}
+inline thread_local A left{},right{};
+inline void damage(A u,I& h,I& o,bool after){
+ if(!running||!army(u))return;
+ Guard guard;if(!active()||!ours(u))return;
+ auto v=state(u);if(!v||v->dead||v->queued)return;
+ if(after){restore(u,*v);return;}
+ if(get<unsigned char>(u,0x24c))return;
+ bool protectedNow=tier!=5&&now<v->until;
+ if(!protectedNow&&left&&right){
+  for(A side:{left,right}){
+   auto f=front(side);
+   if(f.n<=4096&&f.data&&f.contains(u)){protectedNow=shield(*v);break;}
+  }
+ }
+ if(protectedNow&&(h>0||o>0)){if(h>0)h=0;if(o>0)o=0;++stats.blocked;}
+}
+inline void volley(Front us,Front them){
+ for(U i=0;i<us.n;++i){
+  A u=us.at(i);if(!army(u)||!ours(u)||get<unsigned char>(u,0x24c))continue;
+  Unit* v=state(u);if(!v||v->queued||v->dead||get<I>(u,0x420)<=0)continue;
+  restore(u,*v);if(get<I>(u,0x428)<=0)continue;
+  shield(*v);
+  if(tier!=5&&now<v->shot)continue;
+  // Reservoir sampling over the still-live opposing line. No pending duplicate targets.
+  A target=0;U n=0;
+  for(U j=0;j<them.n;++j){
+   A p=them.at(j);
+   if(legal(p)&&get<U>(p,0x1d8)!=ger&&get<U>(p,0x1e0)!=ger&&draw(++n)==0)target=p;
+  }
+  if(!target){++stats.empty;continue;}
+  auto enemy=state(target);if(!enemy)return;
+  v->shot=now+rules[tier].reload*24;++stats.fired;
+  if(draw(100)>=rules[tier].chance)continue;
+  // Zero current combat values only. The original leave/settlement owns physical removal.
+  enemy->dead=true;
+  setOrg(target,0);I zero=0;std::memcpy((void*)(target+0x420),&zero,sizeof zero);
+  ++stats.hits;
+ }
+}
+inline bool pair(A a,A b){
+ if(!a||!b||get<A>(a,0)!=image+0x2a30370||get<A>(b,0)!=image+0x2a30370)return false;
+ A combat=get<A>(a,0x18);
+ return combat&&get<A>(b,0x18)==combat&&get<A>(combat,0x28)==a&&get<A>(combat,0x30)==b;
+}
+using Side=A(__fastcall*)(A,A);
+inline Side original;
+inline void engage(A a,A b){
+ Guard guard;if(!active())return;
+ Front x=front(a),y=front(b);
+ if(x.n>4096||y.n>4096||(x.n&&!x.data)||(y.n&&!y.data)){++stats.errors;return;}
+ ++stats.rows;volley(x,y);volley(y,x);
+}
+__declspec(noinline)inline A __fastcall roundSide(A a,A b){
+ if(!running)return original(a,b);
+ auto pc=A(_ReturnAddress())-image;
+ bool first=pc==0x1486cf3;
+ if((!first&&pc!=0x1486d04)||!(first?pair(a,b):pair(b,a)))return original(a,b);
+ A prev=left,other=right;left=a;right=b;
+ if(first)engage(a,b);
+ A result=original(a,b);
+ left=prev;right=other;return result;
+}
+inline bool compatible(A host){
+ auto p=(const unsigned char*)host;
+ return
+#include "winter180_contract.inc"
+ ;
+}
+template<class Hook>inline void install(A host,Hook hook){
+ if(!compatible(host))return;
+ auto p=(const unsigned char*)host;
+ sites182=
+#include "winter182_contract.inc"
+ ;
+ image=host;setOrg=Setter(host+0xcefcf0);
+ installed=hook("Winter180_Front",0x134f050,5,(void*)roundSide,(void**)&original);
+}
+}

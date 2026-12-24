@@ -1,0 +1,116 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <vector>
+
+namespace eng::par {
+class DeterministicPool;
+}
+
+namespace eng::io {
+
+namespace detail {
+struct PrefetchRunState;
+}
+
+struct ManifestHeader {
+    uint32_t magic          = 0u;
+    uint32_t version        = 0u;
+    uint64_t playset_hash   = 0u;
+    uint32_t entry_count    = 0u;
+    uint64_t fnv1a_checksum = 0u;
+};
+
+struct PrefetchStats {
+    uint64_t files_scheduled  = 0u;
+    uint64_t files_prefetched = 0u;
+    uint64_t files_missing    = 0u;
+    uint64_t bytes_prefetched = 0u;
+    uint64_t elapsed_us       = 0u;
+};
+
+class StartupPrefetchEngine {
+public:
+    static constexpr uint32_t kManifestMagic          = 0x50465345u;
+    static constexpr uint32_t kManifestVersion        = 1u;
+    static constexpr size_t   kDefaultMaxEntries      = 16384u;
+    static constexpr size_t   kMaxManifestFileBytes   = 32u * 1024u * 1024u;
+    static constexpr uint32_t kDefaultMaxThreads      = 4u;
+    static constexpr uint64_t kDefaultMaxTotalBytes   = 512ULL * 1024ULL * 1024ULL;
+    static constexpr uint32_t kHardMaxPrefetchThreads = 16u;
+
+    explicit StartupPrefetchEngine(size_t max_entries = kDefaultMaxEntries) noexcept;
+    ~StartupPrefetchEngine();
+
+    StartupPrefetchEngine(const StartupPrefetchEngine&) = delete;
+    StartupPrefetchEngine& operator=(const StartupPrefetchEngine&) = delete;
+
+    static std::wstring normalize_path(std::wstring_view raw_path);
+
+    static bool is_dynamic_path(std::wstring_view path) noexcept;
+
+    bool record_access(std::wstring_view path, uint64_t file_size = 0u);
+
+    void stop_recording() noexcept;
+
+    void reset_recording(bool active = true);
+
+    bool   is_recording() const noexcept;
+    size_t recorded_count() const noexcept;
+    std::vector<std::wstring> snapshot_recorded_paths() const;
+
+    bool save_manifest(const std::wstring& manifest_path, uint64_t playset_hash) const;
+
+    static bool load_manifest(
+        const std::wstring&        manifest_path,
+        uint64_t                   expected_playset_hash,
+        std::vector<std::wstring>& out_paths);
+
+    bool launch_prefetch(
+        std::vector<std::wstring>    paths,
+        uint32_t                     max_threads     = kDefaultMaxThreads,
+        uint64_t                     max_total_bytes = kDefaultMaxTotalBytes,
+        eng::par::DeterministicPool* pool            = nullptr);
+
+    void cancel_and_join();
+
+    void wait_complete();
+
+    // Pass process_terminating=true only in DllMain(DLL_PROCESS_DETACH, lpvReserved != nullptr).
+    void shutdown(bool process_terminating = false);
+
+    bool          is_running() const noexcept;
+    PrefetchStats stats() const noexcept;
+
+private:
+    struct RecordedEntry {
+        std::wstring path;
+        uint64_t     file_size = 0u;
+    };
+
+    void JoinWorkersInternal(bool request_cancel);
+
+    size_t                           max_entries_ = kDefaultMaxEntries;
+    mutable void*                    rec_srw_     = nullptr;
+    mutable void*                    run_srw_     = nullptr;
+    void*                            run_cv_      = nullptr;
+
+    std::atomic<bool>                recording_active_{true};
+    std::atomic<bool>                terminating_{false};
+
+    std::vector<RecordedEntry>       recorded_;
+    std::unordered_set<std::wstring> seen_paths_;
+
+    std::shared_ptr<detail::PrefetchRunState> current_run_;
+    std::vector<void*>                        worker_handles_;
+    bool                                      joining_   = false;
+    bool                                      launching_ = false;
+};
+
+}

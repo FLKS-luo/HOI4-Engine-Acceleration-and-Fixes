@@ -11,6 +11,7 @@
 #include "hoi4_threadpool.h"
 #include "hoi4_sim_accel.h"
 #include "hoi4_supply_pwch.h"
+#include "supply_delivery.h"
 #include "hoi4_kswi_jit.h"
 #include "hoi4_jzmc_accel.h"
 #include "hoi4_unit_ai_accel.h"
@@ -84,7 +85,9 @@ void __fastcall DetourHourlyTick(void* game_state) {
     const double b0 = profile ? hoi4_frame::NowMs() : 0;
     player200::beginTick(game_state);
     const double b1 = profile ? hoi4_frame::NowMs() : 0;
+    ++hoi4_accel::delivery::tickDepth;
     g_orig_hourly_tick(game_state);
+    --hoi4_accel::delivery::tickDepth;
     const double b2 = profile ? hoi4_frame::NowMs() : 0;
     player200::finishTick();
     if (profile) {
@@ -356,6 +359,12 @@ void WriteSummaryReport(const char* dll_dir, const char* pe_summary) {
     hoi4_accel::GetJzmcAccelStats(jzm);
     hoi4_accel::GetUnitAiAccelStats(uai);
     hoi4_accel::GetRenderAccelStats(rnd);
+    {
+        namespace del = hoi4_accel::delivery;
+        fprintf(fp, "SupplyDelivery: installed=%u merged_rows=%llu native_rows_in_mixed=%llu declined_batches=%llu checked=%llu mismatches=%llu\n",
+                unsigned(del::installed),del::accepted.load(),del::residual.load(),
+                del::declined.load(),del::checks.load(),del::failures.load());
+    }
     fprintf(fp, "SupplyPWCH: hooks=%u | dijk(hit=%llu miss=%llu) rail_skip=%llu nav_skip=%llu tls_memo=%llu hub_hoist=%llu sparse_ret=%llu/%llu\n",
             sim.supply_pwch_hooked,
             static_cast<unsigned long long>(spw.dijkstra_hits),

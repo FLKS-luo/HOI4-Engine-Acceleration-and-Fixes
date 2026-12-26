@@ -24,7 +24,7 @@ def package():
     general=ROOT/'src/general'
     core=general/'src/build/hoi4_perf_accel.dll'
     data=core.read_bytes()
-    required=[b'HOI4 Engine Acceleration & Fixes',b'1.0.1',b'Winter180_Front',b'Optional_LandPool',b'HQ184_ResidualPlacement',b'HQ126Damage',b'HQ126Units',b'WinterDelete',b'[HEAF] Optional adapter bound']
+    required=[b'HOI4 Engine Acceleration & Fixes',b'1.0.2',b'Winter180_Front',b'Optional_LandPool',b'HQ184_ResidualPlacement',b'HQ126Damage',b'HQ126Units',b'WinterDelete',b'[HEAF] Optional adapter bound']
     forbidden=[b'-private',b'hlym_hq',b'HLYM_SUPPLY_TRACE',b'HLYM-Perf-HQ198',b'HLYM-Research-Private']
     if not all(x in data for x in required) or any(x in data for x in forbidden):raise ValueError('unexpected core identity')
     revision=int((ROOT/'installer/revision.txt').read_text('ascii'))

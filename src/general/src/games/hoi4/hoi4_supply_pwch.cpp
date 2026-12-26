@@ -9,6 +9,7 @@
 #include "hook_util.h"
 #include "x64_len_dec.h"
 #include "supply_witness.h"
+#include "supply_delivery.h"
 #include "mimalloc.h"
 
 #include <algorithm>
@@ -401,7 +402,9 @@ void __fastcall DetourUpdateSupply(uint8_t* supply_sys, uint8_t bIncremental) no
         g_rail_presence_epoch.fetch_add(1u, std::memory_order_acq_rel);
         g_stat_full_resets.fetch_add(1u, std::memory_order_relaxed);
     }
+    ++delivery::updateDepth;
     g_orig_update_supply(supply_sys, bIncremental);
+    --delivery::updateDepth;
 }
 
 void __fastcall DetourRebuildHubRailGraph(int32_t prov_u, uint8_t* inner_map) noexcept {
@@ -1526,6 +1529,15 @@ void InstallSupplyPwchHooks(uintptr_t base,
                    reinterpret_cast<void*>(&DetourUpdateSupply),
                    reinterpret_cast<void**>(&g_orig_update_supply),
                    hooks_installed, hooks_failed);
+
+    if (g_update_supply_hooked && g_orig_update_supply &&
+        sigs.pe_timestamp==0x6B201DE4u && sigs.rva_supply_update_main==0xf4f230u &&
+        delivery::matches(reinterpret_cast<const uint8_t*>(base),sigs.pe_size_of_image)) {
+        delivery::nativeAdd=reinterpret_cast<delivery::Add>(base+0x1aa5e60u);
+        delivery::installed=InstallOneHook(base,"HOI4_SupplyDelivery",0x12bef60u,5u,
+            reinterpret_cast<void*>(&delivery::settle),reinterpret_cast<void**>(&delivery::fallback),
+            hooks_installed,hooks_failed);
+    }
 
     g_rebuild_rail_hooked = InstallOneHook(base, "HOI4_RebuildHubRailGraph",
                    sigs.rva_rebuild_hub_rail, sigs.near_rebuild_hub_rail,

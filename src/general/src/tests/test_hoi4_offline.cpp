@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include "hoi4_sigs.h"
+#include "supply_delivery.h"
 #include "sig_engine.h"
 #include "body_contract.h"
 #include "hoi4_startup.h"
@@ -706,6 +707,44 @@ bool RunPhysfsSpoolHandleApiUnitTest() {
 
 }
 
+static bool TestDelivery(const uint8_t* image,size_t length) {
+    using namespace hoi4_accel::delivery;
+    if (!matches(image,length) || matches(image,0) || matches(nullptr,length)) return false;
+    std::unique_ptr<Plan> p(new Plan);
+    Byte a[128]{}, b[128]{};
+    Record rows[8]{}, other[4]{};
+    auto init=[](Byte* t,Record* data,int cap,int size) {
+        store(t+0x50,data); store(t+0x58,cap); store(t+0x5c,size);
+        store(t+0x28,I64(50)); store(t+0x40,I64(2));
+    };
+    init(a,rows,8,2); init(b,other,4,1);
+    rows[0].key=3; rows[1].key=8; other[0].key=1;
+    for (unsigned i=0;i<8;++i) rows[i].slot=128+i;
+    Request input[]={{a,10,2,9,5,0},{b,4,2,2,1,0},{a,11,3,1,9,0},{a,20,4,3,1,0}};
+    if (!p->prepare(input,4) || p->selected!=3) return false;
+    auto original=+[](Byte* table,int* tag,int key,U64 x,U64 y,U64 z) {
+        auto* t=read<Record*>(table+0x50);
+        t->supply+=x; t->cost+=y; t->extra+=z; t->tag=*tag; t->key=key;
+    };
+    p->deliver(input,4,7,original);
+    int expected[]={1,3,5,8,9};
+    for(int i=0;i<5;++i) if (rows[i].key!=expected[i] || rows[i].slot!=unsigned(128+i)) return false;
+    if (rows[0].supply!=20 || rows[4].tag!=7 || rows[2].owner!=a || other[0].supply!=4 ||
+        read<int>(a+0x5c)!=5 || read<I64>(a+0x40)!=11 || read<I64>(a+0x30)!=22000) return false;
+    auto invalid=[&](){return !p->prepare(input,4);};
+    if (!invalid()) return false; // all keys already present
+    init(a,rows,8,0); init(b,rows+1,4,0);
+    if (!invalid()) return false; // overlapping arrays
+    init(b,other,4,1); init(a,rows,2,0);
+    if (!invalid()) return false; // insufficient capacity
+    init(a,rows,8,0); input[2].cost=UINT64_MAX;
+    if (!invalid()) return false;
+    input[2].cost=3; input[3].key=5;
+    if (!invalid()) return false; // duplicate across runs
+    printf("[PASS] Supply delivery: host, two runs, slot padding, residual, alias, capacity, overflow and duplicate guards\n");
+    return true;
+}
+
 int main(int argc, char** argv) {
     printf("=== %s v%s Offline Verification Suite ===\n",
            HOI4_PERF_PRODUCT_NAME, HOI4_PERF_VERSION_STR);
@@ -988,6 +1027,7 @@ int main(int argc, char** argv) {
     }
     printf("[INFO] Mapped %s (SizeOfImage=0x%zX)\n", exe_path, img.size());
 
+    if (!TestDelivery(reinterpret_cast<const uint8_t*>(img.data()),img.size())) return 3;
     wchar_t tmp_dir[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tmp_dir);
     wcscat_s(tmp_dir, L"hoi4_perf_test_cache\\");

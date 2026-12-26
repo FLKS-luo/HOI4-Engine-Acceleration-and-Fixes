@@ -32,7 +32,7 @@ inline void leave() noexcept{
  hq126::placement=false;live=false;winter180::running=false;hq126::world=0;
 }
 inline void reset() noexcept {
- leave();authorization=granted=previousDate=0;
+ leave();{winter180::Guard guard;authorization=granted=previousDate=0;}
  hlym93::reset();relief191::active=false;continuity194::active=false;
 }
 inline void enter(void* state) noexcept {
@@ -48,14 +48,14 @@ inline void enter(void* state) noexcept {
  const U gen=U(hlym93::generation.load());
  winter180::begin(gs,gen,eligible);
  U ger=winter180::ger;
- if(!winter180::running){authorization=0;hlym95::lease=0;}
+ if(!winter180::running){winter180::Guard guard;authorization=0;hlym95::lease=0;}
  live=true;
  bool active=winter180::running&&hlym95::mode(now)==2&&!route184::report.fault;
  if(active){
    auto game=static_cast<geo120::Ptr>(state);
    geo120::acquire(game);
    active=geo120::result==1;
-   if(active)hlym98::scout::update(game,date,now);
+   if(active)hlym98::scout::update(game,now);
  }
  continuity194::begin(static_cast<geo120::Ptr>(state),gen,date,active);
  relief191::begin(state,gen,date,ger,active);
@@ -84,6 +84,7 @@ inline bool respond(const char* name,int n,I query,const I* f,bool temporary) no
    if(hq119::country(f[1])!=hq119::code("GER"))return false;
    if(f[0]==-126*s||f[0]==-135*s){
      if(f[2]<0||f[2]>2*s||f[2]%s)return false;
+     winter180::Guard guard;
      if(f[0]==-135*s&&(f[2]==s||(!f[2]&&authorization==1)))return false;
      authorization=U(f[2]/s);granted=winter180::now;
      return false; // No claim for unrelated national protections.

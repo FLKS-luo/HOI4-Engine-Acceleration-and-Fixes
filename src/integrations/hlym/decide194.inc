@@ -88,7 +88,7 @@ inline A compare194(A ctx,A gs,A u,A g,A pos,A target,const Order& o,U steps,U g
  using hq126::read;
  if(!o.residual||steps>3||entries>1||goal==o.dest||(!steps&&entries)||read<A>(u,0x2f8))return 0;
  auto v=c::readTask(o.epoch,o.time,o.owner,o.unit,o.dest);const auto& t=v.t;
- if(!t.id||t.src!=o.source||t.control!=o.control||t.goal==o.dest||
+ if(!t.id||o.source>=v.n||o.dest>=v.n||!t.goal||t.goal>=v.n||t.src!=o.source||t.control!=o.control||t.goal==o.dest||
     (steps&&(goal!=t.goal||steps>t.steps))||o.time<t.birth)return 0;
  ++c::checked;
  if(o.time-t.birth>=24){++c::expired;return 0;}
@@ -136,7 +136,6 @@ inline A compare194(A ctx,A gs,A u,A g,A pos,A target,const Order& o,U steps,U g
 }
 inline void done194(A u,const Evidence& s,bool ok){
  namespace c=continuity194;
- const auto& o=s.order;
  const bool verified=ok&&(s.policy==2||stillMoving(u,s));
  if(!verified)++c::failed;
  else if(s.policy==1)++c::kept;else ++c::restored;

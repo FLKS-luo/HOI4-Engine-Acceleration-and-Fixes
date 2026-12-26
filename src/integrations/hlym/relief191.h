@@ -75,11 +75,16 @@ inline Offer nearby(U epoch,U date,U owner,U src,U want) noexcept {
     ReleaseSRWLockShared(&gate);
     return r;
 }
+// Both callers hold gate.
+inline bool cooled(U date,U src,U dst)noexcept{
+    if(!src||!dst||src>=N||dst>=N)return false;
+    return (!sent[src]||(date>=sent[src]&&date-sent[src]>=6)) &&
+           (!last[dst]||(date>=last[dst]&&date-last[dst]>=(watch[dst].proactive?24u:12u)));
+}
 inline bool claim(U epoch,U date,U src,U dst)noexcept{
     if(!TryAcquireSRWLockExclusive(&gate))return false;
     const bool ok=active.load() && published.epoch==epoch && date>=published.date && date-published.date<=1 &&
-        published.cell[src].offer==dst && (!last[dst]||date-last[dst]>=(watch[dst].proactive?24u:12u)) &&
-        (!sent[src]||date-sent[src]>=6);
+        cooled(date,src,dst) && published.cell[src].offer==dst;
     if(ok)last[dst]=sent[src]=date;
     ReleaseSRWLockExclusive(&gate);
     return ok;
@@ -93,7 +98,7 @@ inline Plan pull(U epoch,U date,U who,uintptr_t group,uintptr_t except,U avoid)n
         for(U i=0;i<b.count;i++){
             auto& p=b.plans[i];
             if(!p.unit||p.group!=group||p.unit==except||p.dst==avoid||
-               (sent[p.src]&&date-sent[p.src]<6)||(last[p.dst]&&date-last[p.dst]<12))continue;
+               p.src>=b.n||p.dst>=b.n||!cooled(date,p.src,p.dst)||b.cell[p.src].offer!=p.dst)continue;
             if(!best||p.score<best->score)best=&p;
         }
         if(best){result=*best;best->unit=0;++matched;}

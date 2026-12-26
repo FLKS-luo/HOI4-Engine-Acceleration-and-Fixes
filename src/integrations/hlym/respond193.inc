@@ -54,7 +54,7 @@ inline Action193 choose193(A ctx,A anchor,A pc,U avoid)noexcept{
             U hops=0;
             U front=0;
             continuity194::line(reinterpret_cast<geo120::Ptr>(g),reinterpret_cast<geo120::Ptr>(v),front);
-            if(A to=localTarget(gs,pos,v,o,hops,true))return {v,to,plan,epoch,date,hops,who,front};
+            if(A to=localTarget(gs,pos,v,o,hops,true,plan.dst))return {v,to,plan,epoch,date,hops,who,front};
         }
     }
  }__except(EXCEPTION_EXECUTE_HANDLER){++report.fault;}

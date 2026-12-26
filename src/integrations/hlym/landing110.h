@@ -1,4 +1,5 @@
 #pragma once
+#include <intrin.h>
 #include "hlym95.h"
 // The command may vanish hours before the new front exists. Retain a short,
 // bounded memory of the old assignment. Never pin frontless units forever.
@@ -12,7 +13,9 @@ inline Record history[8192]{};
 inline std::atomic<U> redraw{},detached{},transfer{},full{},collisions{};
 inline bool continuity=false;
 struct Guard {
- Guard() noexcept {while(busy.test_and_set(std::memory_order_acquire)){}}
+ Guard() noexcept {while(busy.test_and_set(std::memory_order_acquire)){
+        while(busy.test(std::memory_order_relaxed))_mm_pause();
+    }}
  ~Guard(){busy.clear(std::memory_order_release);}
 };
 inline void reset() noexcept {Guard lock;std::memset(history,0,sizeof(history));warm=0;crisis=0;}

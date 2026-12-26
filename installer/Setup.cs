@@ -50,7 +50,7 @@ static partial class Setup {
         bool remove=action=="remove",scan=action=="check";
         Need(scan||remove||action=="disable"||action=="daily"||action=="install"||action=="update","参数：install / update / check / remove");
         root=Path.GetFullPath(dir);
-        Console.WriteLine("HOI4 引擎加速与综合修复 v1.0.0 • 安装器 "+number+"\n"+root);
+        Console.WriteLine("HOI4 引擎加速与综合修复 v1.0.1 • 安装器 "+number+"\n"+root);
         if(action=="disable"){
             if(!Authorized()){Console.WriteLine("该目录未授权自动更新。");return 0;}
             Console.Write("输入 YES 取消自动更新：");

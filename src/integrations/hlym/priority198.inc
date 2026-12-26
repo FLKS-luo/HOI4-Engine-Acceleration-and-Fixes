@@ -2,25 +2,35 @@
 // A stale, diverted, oversized or unsafe task can never own a new placement.
 namespace priority198 {
 struct Ticket {A unit{},group{};U epoch{},owner{},stamp{},source{},dst{},via{},hops{},front{},pending{},last{},length{};};
-inline Ticket reserved[512]{};
+inline Ticket reserved[512][4]{};
 inline SRWLOCK lock=SRWLOCK_INIT;
 inline U index(A id){return (U(id)*2654435761u+U(id>>32)*2246822519u)&511;}
 inline void issue(A unit,A group,U epoch,U who,U d,U source,U goal,U hops,U front){
  if(!unit||!group||!goal||!hops||hops>2)return;
  AcquireSRWLockExclusive(&lock);
- reserved[index(unit)]={unit,group,epoch,who,d,source,goal,0,hops,front,0,d,0};
+ auto& bucket=reserved[index(unit)];
+ Ticket* pick=&bucket[0];
+ for(auto& t:bucket){
+    if(t.unit==unit){pick=&t;break;}
+    if(!t.unit||t.epoch!=epoch||t.stamp>d||t.stamp<pick->stamp)pick=&t;
+ }
+ *pick={unit,group,epoch,who,d,source,goal,0,hops,front,0,d,0};
  ReleaseSRWLockExclusive(&lock);
 }
 inline Ticket readTicket(const Order& o){
  Ticket t{};
  if(!TryAcquireSRWLockShared(&lock))return t;
- t=reserved[index(o.unit)];ReleaseSRWLockShared(&lock);
+ for(const auto& x:reserved[index(o.unit)])if(x.unit==o.unit){t=x;break;}
+ ReleaseSRWLockShared(&lock);
  if(t.unit!=o.unit||t.epoch!=o.epoch||t.owner!=o.owner||o.time<t.stamp||o.time-t.stamp>=12)return {};
  return t;
 }
 inline bool update(Ticket old,U d,U steps,bool cancel){
  AcquireSRWLockExclusive(&lock);
- auto& t=reserved[index(old.unit)];
+ Ticket* found=nullptr;
+ for(auto& x:reserved[index(old.unit)])if(x.unit==old.unit){found=&x;break;}
+ if(!found){ReleaseSRWLockExclusive(&lock);return false;}
+ auto& t=*found;
  bool ok=t.unit==old.unit&&t.stamp==old.stamp&&t.epoch==old.epoch&&t.dst==old.dst&&t.owner==old.owner;
  if(ok){
    if(cancel)t={};
@@ -40,10 +50,10 @@ inline A choose(A ctx,A gs,A u,A g,A pos,A target,const Order& o,U steps,U goal,
  auto t=readTicket(o);if(!t.unit||t.dst==o.dest)return 0;
  if(t.dst>=relief191::N||!TryAcquireSRWLockShared(&relief191::gate))return 0;
  auto w=relief191::watch[t.dst];auto& board=relief191::published;
- bool live=board.epoch==o.epoch&&board.owner==o.owner&&o.time-board.date<=1&&
+ bool live=board.epoch==o.epoch&&board.owner==o.owner&&o.time>=board.date&&o.time-board.date<=1&&
    w.unit==t.unit&&w.local&&w.epoch==o.epoch&&w.date==t.stamp;
  ReleaseSRWLockShared(&relief191::gate);
- if(!live)return 0;
+ if(!live||o.time<t.last)return 0;
  auto release=[&](U)->A{
     update(t,o.time,0,true);
     return 0;

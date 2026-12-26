@@ -436,7 +436,7 @@ struct Table{
  unsigned short state[cap];
  unsigned offsets[cap+1];
  unsigned short neighbors[edgeCap];
- unsigned n,mapped,added,changed,edges,unusable;
+ unsigned n,mapped,edges,unusable;
 };
 inline const Table fallback{}; // No placement decisions until the active map has passed validation.
 inline Table world{};
@@ -457,8 +457,6 @@ inline int build(Table& out,const Ptr* provinces,unsigned n)noexcept{
   const unsigned id=field<unsigned>(st,0x58);
   if(!id||id>=stateCap){++out.unusable;continue;}
   out.state[i]=static_cast<unsigned short>(id);++out.mapped;
-  if(!fallback.state[i])++out.added;
-  else if(fallback.state[i]!=id)++out.changed;
  }
  if(!out.mapped||out.mapped<n/3)return 4;
  for(unsigned i=1;i<n;i++){

@@ -62,6 +62,8 @@ struct Batch {A group{};U owner{},dest{},hour{},count{};};
 inline Unit records[16384]{};
 inline Demand destinations[4096]{};
 inline Batch batches[1024]{};
+// census validates country indices against the 8192-slot limit.
+inline bool incomplete[8192]{};
 inline U seen{},dual{},changes{},lost{},newLine{},full{},holes{};
 inline std::atomic<U> calls{},matched{},capacity{},unsafe{},granted{},rejected{},repeats{};
 inline std::atomic<unsigned long long> work{};
@@ -96,6 +98,7 @@ inline Demand* demand(U owner,U goal,bool create)noexcept{
 }
 inline void start(bool reset)noexcept{
  clear196();
+ std::memset(incomplete,0,sizeof incomplete);
  while(nl196)edges196[links196[--nl196]]={};
  walk196=look196=area196=landing196=mixed196=missing196=empty196=present196=gone196=unknown196=0;
  totals196=cross196=survive196=0;
@@ -104,14 +107,15 @@ inline void start(bool reset)noexcept{
  std::memset(batches,0,sizeof batches);
  seen=dual=changes=lost=newLine=full=holes=0;
 }
-inline void observe(Ptr u,U owner,U tag,A id,U goal,U steps)noexcept{
+inline void observe(Ptr u,U owner,A id,U goal,U steps)noexcept{
+ if(!owner||owner>=8192||incomplete[owner])return;
  auto g=field<Ptr>(u,0xc0);
  if(!g||field<U>(g,0x3c)!=owner||field<U>(u,0x1dc)){++missing196;return;}
  A group=field<A>(g,8);Lines line{};
- if(!group||!read196(g,u+0xb8,line)||!read196(field<Ptr>(g,0x1b8),u+0xb8,line)){++holes;return;}
+ if(!group||!read196(g,u+0xb8,line)||!read196(field<Ptr>(g,0x1b8),u+0xb8,line)){incomplete[owner]=true;++holes;return;}
  auto upper=field<Ptr>(g,0x1b8);
  A parent=upper?field<A>(upper,8):0;
- auto slot=find(id,owner,true);if(!slot){++full;return;}
+ auto slot=find(id,owner,true);if(!slot){incomplete[owner]=true;++full;return;}
  auto& x=*slot;
  if(!x.id||date-x.stamp!=1){
     U cooldown=x.hold;x={};x.hold=cooldown;
@@ -125,7 +129,7 @@ inline void observe(Ptr u,U owner,U tag,A id,U goal,U steps)noexcept{
     }
  }
  if(line.a){
-    if(auto n=edge196(owner,0,line.a,true))++n->count;else ++full;
+    if(auto n=edge196(owner,0,line.a,true))++n->count;else {incomplete[owner]=true;++full;}
  }
  if(x.id&&date-x.stamp==1){
    if(x.line.a&&x.line.a!=line.a){
@@ -140,7 +144,7 @@ inline void observe(Ptr u,U owner,U tag,A id,U goal,U steps)noexcept{
       if(!x.retained&&date>x.joined&&!x.goal&&goal&&!x.rebound)x.rebound=goal;
       if(auto e=edge196(owner,x.prior,line.a,true)){
          ++e->count;e->live+=x.retained;e->regroup+=group!=x.previousGroup;
-      }else ++full;
+      }else {incomplete[owner]=true;++full;}
    }
  }
  if(x.id&&(x.line!=line||x.group!=group)){
@@ -163,13 +167,13 @@ inline void observe(Ptr u,U owner,U tag,A id,U goal,U steps)noexcept{
     field<int64_t>(u,0x420)<=0||field<int64_t>(u,0x428)<=0)return;
  if(auto d=demand(owner,goal,true)){
     d->push(id,steps);
- }else ++full;
+ }else {incomplete[owner]=true;++full;}
 }
 struct Sample {Unit unit{};Demand old{},want{};U handover{},staff{},overlap{},population{},wave{},shared{},floor{},mode{},code{};};
 inline Sample request(U e,U d,U owner,A unit,A group,U goal,U want)noexcept{
  Sample r{};
  if(!active.load()||!TryAcquireSRWLockExclusive(&gate))return r;
- if(active.load()&&!full&&!holes&&epoch==e&&d>=date&&d-date<=1&&want<size&&goal<size){
+ if(active.load()&&owner&&owner<8192&&!incomplete[owner]&&epoch==e&&d>=date&&d-date<=1&&want<size&&goal<size){
     auto x=find(unit,owner,false);
     if(x&&x->stamp==date&&x->goal==goal&&!x->line.other&&x->line.a&&x->group==group){
         ++calls;
@@ -202,7 +206,7 @@ inline Sample request(U e,U d,U owner,A unit,A group,U goal,U want)noexcept{
 inline bool reserve(const Sample& s,U e,U d,U steps)noexcept{
  if(!TryAcquireSRWLockExclusive(&gate))return false;
  bool ok=false;
- if(active.load()&&e==epoch&&d>=date&&d-date<=1){
+ if(active.load()&&e==epoch&&d>=date&&d-date<=1&&s.unit.owner<8192&&!incomplete[s.unit.owner]){
     auto x=find(s.unit.id,s.unit.owner,false);
     auto cover=demand(s.unit.owner,s.want.goal,false);
     if(cover&&cover->disputed==s.want.disputed&&cover->available()>=s.floor&&x&&x->stamp==date&&x->goal==s.unit.goal&&(!x->hold||(d>=x->hold&&d-x->hold>=24))){

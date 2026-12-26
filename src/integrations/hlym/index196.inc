@@ -64,6 +64,7 @@ inline bool read196(Ptr g,Ptr m,Lines& info){
 inline bool visible196(Ptr g,U key){
  for(unsigned level=0;g&&level<2;level++){
     auto list=field<const Ptr*>(g,0x98);U n=field<U>(g,0xa4);
+    if(n>128||(n&&!list))return true; // Unknown is not evidence of a deleted front.
     for(U j=0;j<n;j++)if(list[j]&&field<U>(list[j],0x30)==2&&field<U>(list[j],0x244)==key)return true;
     if(!level)g=field<Ptr>(g,0x1b8);
  }

@@ -1,4 +1,5 @@
 #pragma once
+#include <intrin.h>
 #include "hlym95.h"
 #include "hlym92.h"
 #include <chrono>
@@ -33,7 +34,9 @@ inline std::atomic<U> late{},changes[5]{},badSums{},seeded{},portSeen{};
 inline Mask paths[64]{};
 inline std::atomic_flag busy=ATOMIC_FLAG_INIT;
 struct Lock {
-    Lock() noexcept {while(busy.test_and_set(std::memory_order_acquire)){}}
+    Lock() noexcept {while(busy.test_and_set(std::memory_order_acquire)){
+        while(busy.test(std::memory_order_relaxed))_mm_pause();
+    }}
     ~Lock(){busy.clear(std::memory_order_release);}
 };
 inline bool match(unsigned id,U now) noexcept {
@@ -162,7 +165,7 @@ inline bool coordinate(unsigned char* data,I* totals,unsigned n,U now,air111::Sn
     if((z.flags&1)&&z.enemy>0)air111::superior[i]=now;else if(air111::superior[i].load())air111::superior[i]=0;
     if(z.enemy>0)++local_oppose;
     local_assigned+=z.bomb;
-    if(!region||i==view.recordEnd||get<I>(row,16)<=0||get<unsigned>(row,8)==5){plans[i].defend=true;continue;}
+    if(!region||i>=view.recordEnd||get<I>(row,16)<=0||get<unsigned>(row,8)==5){plans[i].defend=true;continue;}
     const bool sea=get<I>(region,0xa8)>one/2;
     const bool approved=fresh(selected[i],now,32)&&fresh(route[i],now,49);
     // During an alert cover previously approved lanes or a recently

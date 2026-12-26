@@ -34,7 +34,7 @@ inline A decide195(A ctx,A gs,A u,A g,A pos,A target,const Order& o,U steps,U go
  if(!returnTrip&&!redraw&&!surge)return stop(3);
  ++w::matched;
  Map194 m;const auto& geo=geo120::get();
- if(!m.open(gs,o.owner,geo.n)||o.source>=geo.n||A(m.provinces[o.source])!=pos||
+ if(!m.open(gs,o.owner,geo.n)||!goal||goal>=geo.n||o.dest>=geo.n||o.source>=geo.n||A(m.provinces[o.source])!=pos||
     A(m.provinces[o.dest])!=target||!m.provinces[goal])return stop(4);
  A old=A(m.provinces[goal]);U prior=read<U>(old,0x188),home=read<U>(pos,0x188);
  Map194::Risk origin{},from{},to{};

@@ -24,20 +24,24 @@ inline bool examine(List& list,Ptr gs,U now,unsigned active,const unsigned short
     if(calendar<=0)return false;
     uint8_t votes[4096];
     uint16_t keys[4096]{};
-    hlym97::Board board;
+    // Same lifetime as rows: no engine pointers, overwritten before use.
+    static thread_local hlym97::Board board;
     // A committed empty contact map is not a stale or missing ledger.
     // Only the continuity rule can consume it. Keep old gates unchanged.
     const U published=hlym97::snapshot(board,now,hlym100::continuity);
     const U revision=published&&board.count?published:0;
-    hlym97::Coverage covered;
+    static thread_local hlym97::Coverage covered;
+    covered.reset();
     uint8_t tier[4096]{};
-    hlym99::Pool transit;
+    static thread_local hlym99::Pool transit;
+    transit.used=0;
     unsigned face=0,freeHere=0,walking=0,held=0,shared=0,urgentHeld=0;
     unsigned counts[5]{};
     unsigned tag=0;
     for(int i=0;i<list.n;++i){
         const auto u=list.items[i].unit;
         votes[i]=Pass;
+        hlym100::rows[i].sampled=false;
         if(!u||field<int>(u,8)!=0)return false;
         const auto t=field<unsigned>(u,0x1d8);
         if(!i){
@@ -48,7 +52,7 @@ inline bool examine(List& list,Ptr gs,U now,unsigned active,const unsigned short
         if(field<unsigned>(u,0x1e0)!=tag)continue;
         if(field<int>(u,0x20c)!=0){
             ++walking;
-            if(revision&&hlym99::enabled)transit.observe(unsigned(i),u);
+            if(revision&&hlym99::enabled)hlym100::rows[i].sampled=transit.observe(unsigned(i),u,hlym100::rows[i].r);
             continue;
         }
         if(field<uint8_t>(u,0x24c)||field<Ptr>(u,0x2f8))continue;
@@ -122,7 +126,7 @@ inline bool examine(List& list,Ptr gs,U now,unsigned active,const unsigned short
         {hlym93::Guard guard;if(hq120::live.active(now))focus=hq120::live;}
         if(focus.n){
             for(int i=0;i<list.n;i++){
-                if(votes[i]<=Battle)continue;
+                if(votes[i]<=Sole)continue; // Never release the last defender of a threatened province.
                 auto u=list.items[i].unit;
                 auto loc=field<Ptr>(u,0x1f0);if(!loc||field<int>(u,0x1b4))continue;
                 unsigned p=field<unsigned>(loc,0xa4),steps=field<unsigned>(u,0x20c),dest=0;

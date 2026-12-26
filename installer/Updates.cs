@@ -24,7 +24,7 @@ static partial class Setup {
 #if FIXTURE
         return Fixture.Read(asset,limit);
 #else
-        ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+        ServicePointManager.SecurityProtocol=SecurityProtocolType.SystemDefault;
         var req=(HttpWebRequest)WebRequest.Create("https://github.com/"+Channel.Repo+"/releases/latest/download/"+asset);
         req.Timeout=30000;req.ReadWriteTimeout=30000;req.UserAgent="HOI4EngineAccelerator/1";
         using(var response=(HttpWebResponse)req.GetResponse()){

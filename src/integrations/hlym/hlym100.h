@@ -5,7 +5,7 @@
 namespace hlym100 {
 using Row=hlym98::Row;
 constexpr unsigned P=hlym97::provinces, depth=5;
-struct Unit {Row r; bool land;};
+struct Unit {Row r; bool land,sampled;};
 struct Cell {
     unsigned root,anchor;
     uint16_t pending,defenders;
@@ -284,7 +284,6 @@ inline unsigned evaluate(const Unit* units,unsigned count,uint8_t* votes,const h
         }
     };
     advance(1,0);
-    const unsigned firstRing=grid.tail;
     // Only actual marches, not pathfinding probes. Never project a virtual
     // line through the interior of a contested state.
     for(unsigned i=0;i<count;++i){
@@ -349,9 +348,9 @@ inline unsigned evaluate(const Unit* units,unsigned count,uint8_t* votes,const h
         if(air111::ready(now)&&jointMode&&c.anchor&&c.distance<=1&&!r.steps&&
            !hlym95::recent(landing110::crisis,now+1,28)&&hlym95::recent(h->ordered,now,30)&&
            h->grace>=h->ordered&&hlym95::recent(h->grace,now,26)&&h->renewed<h->ordered){
-            auto& a=cell[c.anchor];const unsigned state=sid(map,size,c.anchor);
-            if(state&&a.defenders==1&&!a.pending&&!a.used&&previous[state].held<2&&l<24){
-                ++a.used;++touchReport(state).held;h->renewed=now;votes[i]=hlym95::Anchor;++l;++handovers;continue;
+            auto& seat=cell[c.anchor];const unsigned state=sid(map,size,c.anchor);
+            if(state&&seat.defenders==1&&!seat.pending&&!seat.used&&previous[state].held<2&&l<24){
+                ++seat.used;++touchReport(state).held;h->renewed=now;votes[i]=hlym95::Anchor;++l;++handovers;continue;
             }
         }
         if(hlym95::recent(h->grace,now,79)||h->ordered<=h->grace)continue;
@@ -404,9 +403,10 @@ struct LandMap {
 inline unsigned collect(const hlym95::List& list,uint8_t* votes,const hlym97::Board& b,
                         U revision,U now,const unsigned short* map,size_t size,unsigned& added,unsigned* added108,unsigned& regional,uint8_t* why) noexcept {
     for(int i=0;i<list.n;++i){
-        auto u=list.items[i].unit;auto& x=rows[i];x={};
+        auto u=list.items[i].unit;auto& x=rows[i];x.land=false;
+        if(!x.sampled)x.r={};
         if(hlym95::field<unsigned>(u,0x1e0)!=hlym95::field<unsigned>(u,0x1d8))continue;
-        if(!hlym98::read(u,x.r)){++skipped;return 0;}
+        if(!x.sampled&&!hlym98::read(u,x.r)){++skipped;return 0;}
         const auto& r=x.r;
         if(!valid(r)||!r.steps||r.steps>12||r.flags)continue;
         const auto path=hlym95::field<const unsigned*>(u,0x200);

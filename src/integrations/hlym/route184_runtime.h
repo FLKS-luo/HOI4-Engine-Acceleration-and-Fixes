@@ -27,10 +27,10 @@ inline bool stillMoving(A,const Evidence&)noexcept;
 #include "decide194.inc"
 #include "main195.inc"
 // Called under inspect's SEH, without holding the snapshot lock.
-inline A localTarget(A gs,A pos,A u,const Order& o,U& hops,bool proactive=false){
+inline A localTarget(A gs,A pos,A u,const Order& o,U& hops,bool proactive=false,U expected=0){
  using hq126::read;
  const auto r=relief191::nearby(o.epoch,o.time,o.owner,o.source,o.dest);
- if(!r.goal||read<U>(gs,0x2bc)!=r.n)return 0;
+ if(!r.goal||(expected&&expected!=r.goal)||o.source>=r.n||r.goal>=r.n||r.via>=r.n||read<U>(gs,0x2bc)!=r.n)return 0;
  const auto& geo=geo120::get();
  if(&geo!=&geo120::world||geo.n!=r.n)return 0;
  // Never replace an already local order.
@@ -92,6 +92,8 @@ inline A inspect(A ctx,A u,A target,A pc,Evidence* out=nullptr)noexcept{
   const Order o{read<A>(u,24),read<A>(g,8),U(hlym93::generation.load()),read<U>(gs,0x468),
    who,read<U>(pos,0xa4),read<U>(target,0xa4),read<U>(target,0x188),pc==0x15728d8};
   if(!o.unit||!o.group||!o.source||!o.dest||!o.control||o.source==o.dest||!o.time)return 0;
+  const U limit=read<U>(gs,0x2bc);
+  if(o.source>=limit||o.dest>=limit||limit>geo120::cap)return 0;
   if(out)out->order=o;
   ++report.eligible;
   const U steps=read<U>(u,0x20c);
@@ -104,7 +106,7 @@ inline A inspect(A ctx,A u,A target,A pc,Evidence* out=nullptr)noexcept{
    const A data=read<A>(u,0x200);
    if(!data)return 0;
    goal=read<U>(data,(steps-1)*4);
-   if(!goal||goal>=65536||goal==o.source)return 0;
+   if(!goal||goal>=limit||goal==o.source)return 0;
   }
   if(out)if(A chosen=priority198::choose(ctx,gs,u,g,pos,target,o,steps,goal,entries,*out)){
      Order actual=o;actual.dest=out->old;remember(actual,steps,out->old,false);return chosen;

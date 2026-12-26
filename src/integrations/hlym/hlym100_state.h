@@ -51,10 +51,11 @@ inline History* find(U key,U now) noexcept {
     // Linear probing, never substitute a different unit on collision.
     unsigned bucket=unsigned((key*11400714819323198485ull)>>50);
     History* open=nullptr;
-    for(unsigned j=0;j<12;++j){
+    for(unsigned j=0;j<32;++j){
         auto& h=history[(bucket+j)&16383];
         if(h.key==key&&hlym95::recent(h.seen,now,79))return &h;
         if(!open&&!hlym95::recent(h.seen,now,79))open=&h;
+        if(!h.key)break; // Only whole-session reset clears keys.
     }
     if(open){*open={};open->key=key;}
     return open;

@@ -43,7 +43,13 @@ template<unsigned P> struct Policy {
     Candidate sorted[4096];
     // Ambiguous positions (two fronts) cannot act as proof for either front.
     struct Place {unsigned front,count,held,approaching;};
-    Place places[P];
+    Place places[P]{};
+    unsigned touched[P], touchedN{};
+    Place& touch(unsigned i) noexcept {
+        auto& p=places[i];
+        if(!p.count&&!p.approaching)touched[touchedN++]=i;
+        return p;
+    }
     void reset() noexcept {frames[0].tick=frames[1].tick=0;active=0;}
     template<class Unit,class Map>
     unsigned select(const Unit* units,unsigned n,uint8_t* votes,uint8_t* reason,
@@ -54,7 +60,7 @@ template<unsigned P> struct Policy {
         Frame& cur=frames[active];const Frame& old=frames[active^1];
         cur.n=0;cur.tick=now;
         const bool recent=old.tick && now>old.tick && now-old.tick<=36;
-        std::fill_n(places,P,Place{});
+        while(touchedN)places[touched[--touchedN]]={};
         unsigned count=0;
         for(unsigned i=0;i<n;++i){
             const auto& x=units[i].r;
@@ -66,13 +72,13 @@ template<unsigned P> struct Policy {
             Record z{id(x.type,x.id),id(x.armyType,x.army),x.front,x.province,x.end,x.steps};
             cur.r[cur.n++]=z;
             if(!x.steps){
-                auto& p=places[x.province];
+                auto& p=touch(x.province);
                 if(!p.count)p.front=x.front;
                 else if(p.front!=x.front)p.front=0;
                 ++p.count;
                 if(votes[i]>=2)++p.held;
             }else if(votes[i]>=2 && x.end<P){
-                ++places[x.end].approaching; // in transit is never a garrison
+                ++touch(x.end).approaching; // in transit is never a garrison
             }
             sorted[count++]={z.army,z.key,x.front,x.steps?x.end:x.province,i,9};
         }
@@ -123,7 +129,7 @@ template<unsigned P> struct Policy {
         for(unsigned h=0;h<count;++h){
             const auto& k=sorted[h];
             if(k.rank==9)continue;
-            auto& p=places[k.place];
+            auto& p=touch(k.place);
             const bool march=k.rank!=0;
             if(march){
                 // Credit already protected arrivals and prefer proven progress.

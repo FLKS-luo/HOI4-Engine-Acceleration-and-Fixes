@@ -41,10 +41,11 @@ inline bool readWorld(Ptr gs,const hq119::Roster& watch)noexcept{
  }
  return obs.next.n&&obs.finish();
 }
+inline void markBad()noexcept{hlym93::Guard guard;bad=epoch;}
 inline bool safe(Ptr gs,const hq119::Roster& w)noexcept{
- __try{return readWorld(gs,w);}__except(EXCEPTION_EXECUTE_HANDLER){bad=epoch;return false;}
+ __try{return readWorld(gs,w);}__except(EXCEPTION_EXECUTE_HANDLER){markBad();return false;}
 }
-inline void update(Ptr gs,unsigned date,U now)noexcept{
+inline void update(Ptr gs,U now)noexcept{
  if(!now||now%6||!hlym100::continuity||hlym95::mode(now)!=2)return;
  hq119::Roster watch;unsigned seq;
  {
@@ -53,9 +54,9 @@ inline void update(Ptr gs,unsigned date,U now)noexcept{
   if(epoch!=gen||now<last){epoch=gen;last=0;obs.rounds[0].at=obs.rounds[1].at=0;}
   if(bad==epoch||last==now||!hq119::live.n||!hlym95::recent(hq119::live.stamp,now,30))return;
   if(rosterEpoch!=hq119::rosterEpoch){rosterEpoch=hq119::rosterEpoch;obs.rounds[0].at=obs.rounds[1].at=0;}
-  watch=hq119::live;seq=hq119::revision;
+  last=now;watch=hq119::live;seq=hq119::revision;
  }
- last=now;obs.begin(now);
+ obs.begin(now);
  bool good=safe(gs,watch);
  const auto& snap=obs.next;
 

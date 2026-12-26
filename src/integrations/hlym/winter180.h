@@ -31,18 +31,28 @@ inline Setter setOrg;
 template<class T> inline T get(A p,U off){T x;std::memcpy(&x,(const void*)(p+off),sizeof x);return x;}
 inline bool army(A p){return p&&get<A>(p,0)==image+0x29e33c8&&!get<U>(p,8);}
 inline bool ours(A p){return get<U>(p,0x1d8)==ger&&get<U>(p,0x1e0)==ger;}
+inline U bucket(A k){return U(((k^(k>>32))*11400714819323198485ull)>>48);}
 inline Unit* slot(A k,bool create){
  if(k<2)return nullptr;
- U i=U(((k^(k>>32))*11400714819323198485ull)>>48);
- Unit* hole=nullptr;
+ U i=bucket(k);
  for(U n=0;n<65536;++n,i=(i+1)&65535){
-  Unit& v=table[i]; if(v.key==k)return &v;
-  if(v.key==1&&!hole)hole=&v;
-  if(!v.key){if(!hole)hole=&v;break;}
+  Unit& v=table[i];if(v.key==k)return &v;
+  if(!v.key){if(!create)return nullptr;v={k};return &v;}
  }
- if(!create)return nullptr;
- if(!hole){++stats.errors;return nullptr;}
- *hole={k};return hole;
+ if(create)++stats.errors;
+ return nullptr;
+}
+// Under mutex only. Move a record iff the gap lies on its linear probe path.
+// No live slot pointers escape the guard; no tombstones or periodic full rebuild.
+inline void eraseSlot(Unit* victim){
+ U gap=U(victim-table);
+ table[gap]={};
+ for(U i=(gap+1)&65535;table[i].key;i=(i+1)&65535){
+  const U start=bucket(table[i].key);
+  if(((gap-start)&65535)<((i-start)&65535)){
+   table[gap]=table[i];table[i]={};gap=i;
+  }
+ }
 }
 inline Unit* state(A u,bool create=true){return slot(get<A>(u,24),create);}
 inline U draw(U n){
@@ -133,7 +143,7 @@ inline void begin(A gs,U gen,bool (*allowed)(A,U)=nullptr){
 inline void removal(A u,bool deleting){
  if(!installed||!army(u))return;
  Guard guard;auto v=state(u,!deleting&&active());if(!v)return;
- if(deleting){if(v->dead)++stats.deleted;*v={1};}
+ if(deleting){if(v->dead)++stats.deleted;eraseSlot(v);}
  else v->queued=true;
 }
 inline bool legal(A u){
@@ -175,9 +185,9 @@ inline void volley(Front us,Front them){
    if(legal(p)&&get<U>(p,0x1d8)!=ger&&get<U>(p,0x1e0)!=ger&&draw(++n)==0)target=p;
   }
   if(!target){++stats.empty;continue;}
-  auto enemy=state(target);if(!enemy)return;
   v->shot=now+rules[tier].reload*24;++stats.fired;
   if(draw(100)>=rules[tier].chance)continue;
+  auto enemy=state(target);if(!enemy)return;
   // Zero current combat values only. The original leave/settlement owns physical removal.
   enemy->dead=true;
   setOrg(target,0);I zero=0;std::memcpy((void*)(target+0x420),&zero,sizeof zero);

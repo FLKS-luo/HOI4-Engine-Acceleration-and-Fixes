@@ -31,18 +31,18 @@ struct Pool {
     Seat data[4096];
     unsigned used=0;
     void offer(unsigned index,const hlym98::Row& x) noexcept {
-        if(!x.army||!x.front||x.flags||!x.steps||x.steps>4||x.province==x.end||
+        if(used>=4096||!x.army||!x.front||x.flags||!x.steps||x.steps>4||x.province==x.end||
            !step(x.province,x.next)||!land(x.end))return;
         data[used++]={x.army,x.front,uint16_t(index),uint16_t(x.steps)};
     }
-    void observe(unsigned index,hlym95::Ptr u) noexcept {
-        if(hlym95::field<unsigned>(u,0x20c)>4)return;
-        hlym98::Row row;
-        if(!hlym98::read(u,row))return;
+    bool observe(unsigned index,hlym95::Ptr u,hlym98::Row& row) noexcept {
+        if(hlym95::field<unsigned>(u,0x20c)>4)return false;
+        if(!hlym98::read(u,row))return false;
         // Require the whole short path to follow known land edges.
         auto path=hlym95::field<const unsigned*>(u,0x200);
-        for(unsigned i=1;i<row.steps;++i)if(!step(path[i-1],path[i]))return;
+        for(unsigned i=1;i<row.steps;++i)if(!step(path[i-1],path[i]))return true;
         offer(index,row);
+        return true;
     }
     unsigned vote(uint8_t* votes) noexcept {
         std::sort(data,data+used);

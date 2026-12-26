@@ -1004,6 +1004,7 @@ uint8_t __fastcall DetourRailwayAStar(
     while (heap_sz > 0) {
         RailHeapEntry16* const h = tls.heap;
         const int32_t cur_id = h[0].id;
+        const int64_t popped_f = h[0].f;
         --heap_sz;
         if (heap_sz > 0) {
             const RailHeapEntry16 hole = h[heap_sz];
@@ -1031,6 +1032,7 @@ uint8_t __fastcall DetourRailwayAStar(
         }
 
         RailPathNode40* const cur_node = &nodes[cur_id];
+        if (popped_f > cur_node->f) continue; // Superseded relaxation, not a visited start.
         const uint8_t* const cur_prov  = cur_node->prov;
         if (!cur_prov) continue;
         if (cur_prov == target_prov) {
@@ -2475,6 +2477,7 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
             break;
         }
 
+        if (closed_gen[cur_id] == gen) continue;
         closed_gen[cur_id] = gen;
 
         if (avoid_raw > 0) {
@@ -3155,6 +3158,23 @@ __forceinline int64_t CanonicalTagKey64(uint32_t raw_tag, const int32_t* tag_to_
 }
 
 thread_local std::vector<int64_t> t_sup_c2_keys;
+// Indices survive both buffer reallocations. Preserve first-match semantics for aliases.
+struct SupplyKeyIndex {
+    uint32_t slots[256];
+    static uint32_t bucket(int64_t key) noexcept {
+        return uint32_t((uint64_t(key) * 11400714819323198485ULL) >> 56);
+    }
+    int32_t findOrAdd(const int64_t* keys, int32_t count, int64_t key) noexcept {
+        uint32_t i = bucket(key);
+        while (slots[i]) {
+            const int32_t idx = int32_t(slots[i]-1);
+            if (keys[idx] == key) return idx;
+            i = (i+1)&255;
+        }
+        slots[i] = uint32_t(count)+1;
+        return -1;
+    }
+};
 thread_local uint32_t t_e2_sup_c2_batch = 0u;
 
 struct SupCtry2HelperCtx {
@@ -3216,13 +3236,20 @@ void __fastcall DetourSupplyCtry2Prov(uint8_t* self) noexcept {
                 keys[i] = CanonicalTagKey64(etag, tag_to_idx);
             }
 
+            // Bounded, at most 75% full. Avoid setup on small and low-reuse nodes.
+            SupplyKeyIndex index;
+            const bool indexed = arr_sz > 32 && cons_cnt >= 16 && int64_t(arr_sz)+cons_cnt <= 192;
+            if (indexed) {
+                std::memset(index.slots, 0, sizeof(index.slots));
+                for (int32_t j=0; j<arr_sz; ++j) index.findOrAdd(keys,j,keys[j]);
+            }
             const uint8_t* const cons_end = cons + static_cast<int64_t>(cons_cnt) * 0x28;
             for (; cons != cons_end; cons += 0x28) {
                 const uint32_t raw_tag = *reinterpret_cast<const uint32_t*>(cons + 0x04);
                 const int64_t  ckey    = CanonicalTagKey64(raw_tag, tag_to_idx);
 
-                int32_t found_idx = -1;
-                for (int32_t i = 0; i < arr_sz; ++i) {
+                int32_t found_idx = indexed ? index.findOrAdd(keys,arr_sz,ckey) : -1;
+                if (!indexed) for (int32_t i = 0; i < arr_sz; ++i) {
                     if (keys[i] == ckey) {
                         found_idx = i;
                         break;
@@ -5747,6 +5774,19 @@ LateAccelStats GetLateAccelStats() noexcept {
 
 bool RunLateAccelUnitTests() {
     {
+        SupplyKeyIndex index{};
+        int64_t keys[192]{};
+        int32_t n=0;
+        for(int32_t j=0;j<192;++j){
+            // Multiples create collisions, aliases must select the first slot.
+            const int64_t k=(int64_t(j%129)-64)*65536;
+            int32_t want=-1;
+            for(int32_t i=0;i<n;++i)if(keys[i]==k){want=i;break;}
+            if(index.findOrAdd(keys,n,k)!=want)return false;
+            if(want<0)keys[n++]=k;
+        }
+    }
+    {
         const int32_t fmt_cases[] = { 0, 1, -1, 9, 10, 42, -42, 123456, -987654, 2147483647, -2147483647 - 1 };
         for (int32_t v : fmt_cases) {
             char got[24]{}, exp[24]{};
@@ -6212,7 +6252,18 @@ bool RunLateAccelUnitTests() {
         const uint8_t blocked_depth = DetourRailwayAStar(
             nullptr, starts_arr, s_provs[3], nullptr, 8, 1, starts_arr, pred_fn, cost_fn, ok_fn);
 
-        const bool rail_ok = (found == 1u) && (blocked_depth == 0u) &&
+        // 0->1 is improved through 2. Old entry must not re-expand 1->3.
+        s_edges[2][0]=1;
+        static int rail_expansions;
+        rail_expansions=0;
+        auto relaxed=+[](int64_t* out,const uint8_t* a,const uint8_t* b,void*,int64_t* scale) noexcept -> int64_t* {
+            *scale=0;
+            if(a==s_provs[1])++rail_expansions;
+            *out=b==s_provs[4]?-1:b==s_provs[3]?900000:(a==s_provs[0]&&b==s_provs[1])?500000:100000;
+            return out;
+        };
+        const auto improved=DetourRailwayAStar(nullptr,starts_arr,s_provs[3],nullptr,8,0,starts_arr,pred_fn,relaxed,nullptr);
+        const bool rail_ok = improved && rail_expansions==1 && (found == 1u) && (blocked_depth == 0u) &&
                              (s_total_g == 200000LL) && (s_fallback_calls == 1u) &&
                              (s_recon_len == 3 && s_recon_path[0] == 0 && s_recon_path[1] == 2 && s_recon_path[2] == 3);
 
@@ -7094,7 +7145,9 @@ bool RunLateAccelUnitTests() {
         g_fn_land_tag_is_same = +[](const uint32_t* a, int32_t b) noexcept -> uint8_t {
             return (*a == static_cast<uint32_t>(b)) ? 1u : 0u;
         };
-        g_fn_land_can_pass0 = +[](void* pf, const uint8_t*, const uint8_t*, const uint8_t*, const uint8_t* q) noexcept -> uint8_t {
+        static int land_expansions;
+        g_fn_land_can_pass0 = +[](void* pf, const uint8_t* from, const uint8_t*, const uint8_t*, const uint8_t* q) noexcept -> uint8_t {
+            if(from==s_lprovs[2])++land_expansions;
             if (s_lreent) {
                 s_lreent = false;
                 DetourLandAStar(pf, nullptr, q);
@@ -7158,9 +7211,17 @@ bool RunLateAccelUnitTests() {
         avoid_tag = 0u;
         s_lrecon_len = 0;
         const uint8_t ok2 = DetourLandAStar(pf, out_arr, qry);
-        const bool land_ok = p1_ok && (ok_dup == 0u) && (ok_avoid == 0u) &&
+        const bool baseline_ok = p1_ok && (ok_dup == 0u) && (ok_avoid == 0u) &&
                              (ok2 == 1u && s_lrecon_len == 3 && s_lrecon[1] == 3);
 
+        // A more expensive direct route to 2 remains in the heap behind 1->3->2.
+        land_expansions=0;
+        s_ledges[1][0].cost=500000;
+        s_ledges[3][0].nbr_id=2;
+        s_ledges[2][0].cost=900000;
+        *reinterpret_cast<int32_t*>(out_arr+0x0C)=0;
+        const auto better=DetourLandAStar(pf,out_arr,qry);
+        const bool land_ok=baseline_ok&&better&&land_expansions==1&&s_lrecon_len==4&&s_lrecon[1]==3&&s_lrecon[2]==2;
         for (int i = 1; i <= 4; ++i) { delete[] s_ldefs[i]; delete[] s_lprovs[i]; s_ldefs[i] = nullptr; s_lprovs[i] = nullptr; }
         delete[] dip1; delete[] ctry1; delete[] ctry2; delete[] gs; delete[] unit;
         g_ctx = saved_ctx; g_orig_land_astar = saved_orig; g_fn_land_precheck = saved_pre;

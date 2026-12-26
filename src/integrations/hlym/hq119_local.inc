@@ -24,7 +24,7 @@ inline unsigned sustain(const Unit* us,unsigned n,uint8_t* votes,uint8_t* why,U 
    if(!last||last->end!=p||last->pos==r.province||last->steps<=r.steps||
       !u.land||r.steps>12||p==r.province||local.approaching||
       (local.count&&local.front!=r.front)||local.count>=proximity+coming+1)continue;
-   ++local.approaching;++hq119::lastMarch;
+   ++formation.touch(p).approaching;++hq119::lastMarch;
   }else{
    // Never promote an orderless soldier. After a redraw retain one
    // verified defender at the same location even under new management.
@@ -34,6 +34,9 @@ inline unsigned sustain(const Unit* us,unsigned n,uint8_t* votes,uint8_t* why,U 
    ++local.held;++hq119::lastVotes;
   }
   if(redraw)++hq119::lastInheritance;
+  auto& frame=formation.frames[formation.active];
+  auto rec=std::lower_bound(frame.r,frame.r+frame.n,hlym116::Record{key});
+  if(rec!=frame.r+frame.n&&rec->key==key)rec->selected=true;
   votes[i]=walking?8:7;why[i]=walking?hlym116::Approach:hlym116::Stand;++kept;
  }
  return kept;

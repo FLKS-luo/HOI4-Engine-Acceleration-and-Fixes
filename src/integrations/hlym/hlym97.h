@@ -1,4 +1,5 @@
 #pragma once
+#include <intrin.h>
 #include "hlym95.h"
 #include "geo120.h"
 
@@ -33,7 +34,9 @@ inline std::atomic<U> sequence{},sweeps{},links{},invalid{},faced{},unassigned{}
 inline bool accepting=false;
 // Writers run inside the HQ93 guard. Only the publication copy is shared.
 inline void publish() noexcept {
-    while(gate.test_and_set(std::memory_order_acquire)) {}
+    while(gate.test_and_set(std::memory_order_acquire)){
+        while(gate.test(std::memory_order_relaxed))_mm_pause();
+    }
     published=pending;
     sequence.fetch_add(1,std::memory_order_release);
     gate.clear(std::memory_order_release);
@@ -84,7 +87,14 @@ inline unsigned place(const Board& b,unsigned pid,unsigned sid,const unsigned sh
 // otherwise keep just one. A mixed state has no exact contact geometry.
 struct Coverage {
     int16_t balance[provinces+states]{};
+    uint16_t touched[4096];
+    unsigned used{};
+    bool listed[provinces+states]{};
+    void reset() noexcept {
+        while(used){auto k=touched[--used];balance[k]=0;listed[k]=false;}
+    }
     void count(unsigned key,bool safe,bool urgent) noexcept {
+        if(!listed[key]){touched[used++]=uint16_t(key);listed[key]=true;}
         auto& d=balance[key];
         if(urgent && key<provinces)d+=safe?-1:1;
         else if(safe)d=-1;

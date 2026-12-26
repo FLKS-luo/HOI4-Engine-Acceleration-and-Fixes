@@ -122,7 +122,7 @@ inline bool census(Ptr gs,U e,U d)noexcept{
                     auto route=field<const U*>(u,0x200);
                     if(route&&route[steps-1]<size&&route[steps-1]!=p)end=route[steps-1];
                 }
-                waves::observe(u,owner,rk,id,end,end?steps:0);
+                waves::observe(u,owner,id,end,end?steps:0);
             }
             if(!steps||steps>8192||steps>field<U>(u,0x208)||u[0x24c])continue;
             auto path=field<const U*>(u,0x200);if(!path)continue;

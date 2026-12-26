@@ -2948,7 +2948,7 @@ void __fastcall SafeCountryArmyHourlyLoop(uint8_t* country) noexcept {
         }
         if (data != initial_data && !rescued_this_call) {
             rescued_this_call = true;
-            ++g_army_loop_uaf_rescues_raw;
+            std::atomic_ref<uint64_t>(g_army_loop_uaf_rescues_raw).fetch_add(1,std::memory_order_relaxed);
         }
         uint8_t* const unit = data[i];
         if (unit == nullptr) {

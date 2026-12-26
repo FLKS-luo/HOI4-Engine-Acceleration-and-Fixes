@@ -55,6 +55,7 @@ double   g_max_hour_ms        = 0.0;
 
 int      g_day_hour_cnt    = 0;
 double   g_day_work_ms     = 0.0;
+double g_begin_ms{}, g_engine_ms{}, g_finish_ms{};
 double   g_day_start_ms    = 0.0;
 uint64_t g_total_days      = 0;
 std::vector<double> g_day_wall_samples;
@@ -79,9 +80,18 @@ void __fastcall DetourHourlyTick(void* game_state) {
     }
 
     hoi4_tp::SetHourlyTickActive(true);
+    const bool profile = g_log_bench && g_csv_ch != eng::log::kInvalidChannel;
+    const double b0 = profile ? hoi4_frame::NowMs() : 0;
     player200::beginTick(game_state);
+    const double b1 = profile ? hoi4_frame::NowMs() : 0;
     g_orig_hourly_tick(game_state);
+    const double b2 = profile ? hoi4_frame::NowMs() : 0;
     player200::finishTick();
+    if (profile) {
+        g_finish_ms += hoi4_frame::NowMs()-b2;
+        g_begin_ms += b1-b0;
+        g_engine_ms += b2-b1; // Includes nested callbacks, not a vanilla baseline.
+    }
     hoi4_tp::SetHourlyTickActive(false);
     hoi4_accel::BumpFlagContainerEpoch();
     hoi4_sim::NotifyHourlyTickSimCaches();
@@ -106,13 +116,15 @@ void __fastcall DetourHourlyTick(void* game_state) {
             g_day_work_samples.push_back(g_day_work_ms);
         }
         if (g_log_bench && g_csv_ch != eng::log::kInvalidChannel) {
-            char line[128];
-            _snprintf_s(line, sizeof(line), _TRUNCATE, "%llu,%.3f,%.3f",
-                        static_cast<unsigned long long>(g_total_days), day_wall_ms, g_day_work_ms);
+            char line[256];
+            _snprintf_s(line, sizeof(line), _TRUNCATE, "%llu,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f",
+                        static_cast<unsigned long long>(g_total_days), day_wall_ms, g_day_work_ms,
+                        g_begin_ms, g_engine_ms, g_finish_ms, g_day_work_ms-g_begin_ms-g_engine_ms-g_finish_ms);
             eng::log::AppendLine(g_csv_ch, line);
         }
         g_day_hour_cnt = 0;
         g_day_work_ms  = 0.0;
+        g_begin_ms = g_engine_ms = g_finish_ms = 0.0;
         g_day_start_ms = t1;
     }
 
@@ -145,7 +157,7 @@ bool InitHourlyBench(uintptr_t host_base, const BenchConfig& cfg, double plugin_
         DeleteFileA(csv_path);
         g_csv_ch = eng::log::RegisterChannel(csv_path);
         if (g_csv_ch != eng::log::kInvalidChannel) {
-            eng::log::AppendLine(g_csv_ch, "day,wall_ms,hourly_work_ms");
+            eng::log::AppendLine(g_csv_ch, "day,wall_ms,hourly_work_ms,begin_tick_ms,engine_tick_ms,finish_tick_ms,other_tick_ms");
         }
     }
 
@@ -377,7 +389,7 @@ void WriteSummaryReport(const char* dll_dir, const char* pe_summary) {
             static_cast<unsigned long long>(jzm.sv_eval_ext_hits),
             static_cast<unsigned long long>(jzm.strhash_cache_hits),
             static_cast<unsigned long long>(jzm.trade_scan_fast_hits));
-    fprintf(fp, "UnitAiFast: hooks=%u | ai_role=%llu diplo_skip=%llu reinf=%llu attr=%llu(prng_skip=%llu) nav_spot=%llu comp0=%llu tf_wx=%llu uaf_fix=%llu\n",
+    fprintf(fp, "UnitAiFast: hooks=%u | ai_role=%llu diplo_skip=%llu reinf=%llu attr=%llu(prng_skip=%llu) nav_spot=%llu comp0=%llu tf_wx=n/a uaf_fix=%llu\n",
             sim.unit_ai_accel_hooked,
             static_cast<unsigned long long>(uai.ai_role_cache_hits),
             static_cast<unsigned long long>(uai.diplo_empty_skips),
@@ -386,7 +398,6 @@ void WriteSummaryReport(const char* dll_dir, const char* pe_summary) {
             static_cast<unsigned long long>(uai.attrition_prng_skips),
             static_cast<unsigned long long>(uai.naval_spot_skips),
             static_cast<unsigned long long>(uai.comp_zero_alloc_hits),
-            static_cast<unsigned long long>(uai.tf_mod_weather_skips),
             static_cast<unsigned long long>(uai.army_loop_uaf_rescues));
     fprintf(fp, "RenderFast: hooks=%u | r2d=%llu(leaf_skip=%llu) qt_skip=%llu att_node_hit=%llu dec_bkt=%llu loc_h=%llu ovl=%llu bdr(arg3=%llu hl=%llu)\n",
             sim.render_accel_hooked,

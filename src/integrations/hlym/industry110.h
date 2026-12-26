@@ -74,9 +74,8 @@ inline uintptr_t run(Step step,P obj,int* gap,P key,unsigned char naval,Job j) n
     unsigned passes=j.elapsed*rate(j.gap);
     if(recycle&&j.elapsed&&j.unfilled>=40&&j.gap>=40){
         const auto room=40*j.elapsed-passes;
-        unsigned spare=j.unfilled/4;
-        if(spare>room)spare=room;
-        if(spare>0&&j.lines){passes+=spare/j.lines;if(spare>=j.lines)++backlog;}
+        const unsigned rounds=j.lines?j.unfilled/4/j.lines:0;
+        if(rounds&&room){passes+=rounds<room?rounds:room;++backlog;}
     }
     int before=*gap;
     auto result=step(obj,gap,key,naval);

@@ -33,10 +33,11 @@ inline void reset() noexcept {
 inline bool packet(int cmd,unsigned r,I x,U now) noexcept {
  if(!configured||!compatible||broken||!now||r>=N)return false;
  if(cmd==9344&&!r&&x==1){epoch=now;return true;}
- if(!ready(now))return false;
- if(cmd==9342&&!r&&x>0&&x<=alph){hostile[x]=epoch.load();return true;}
+ const U batch=epoch.load();
+ if(!hlym95::recent(batch,now,32))return false;
+ if(cmd==9342&&!r&&x>0&&x<=alph){hostile[x]=batch;return true;}
  if(!r)return false;
- if(cmd==9341&&x>0&&x<=7){info[r]=(now<<3)|x;return true;}
+ if(cmd==9341&&x>0&&x<=7){info[r]=(batch<<3)|x;return true;}
  if(cmd==9343&&x==1)return hlym95::recent(portSeen[r],now,32);
  if(cmd==9345&&x==1)return hlym95::recent(superior[r],now,32);
  return false;
@@ -99,21 +100,21 @@ inline bool wings(P air,Snapshot& v) noexcept {
 }
 inline bool read(P gs,P ger,unsigned offset,Snapshot& v,unsigned n,U now) noexcept {
  if(!gs||!ger||!offset||!ready(now)||!n||n>=N)return false;
- P list,tags,byTag,records;unsigned count,nt,c,nr,gi=~0u;
+ P list,tags,byTag,records;unsigned count,nt,c,nr,germanSlot=~0u;
  P holder=field<P>(gs,0x690);
  if(!holder||!array(gs,offset,8192,list,count)||!array(gs,0x358,8192,tags,nt)||
     !array(holder,0x30,8192,byTag,c))return false;
  for(unsigned i=0;i<count;++i){
   auto country=field<P>(list,i*8);if(!country)continue;
-  if(country==ger){gi=i;continue;}
+  if(country==ger){germanSlot=i;continue;}
   auto t=field<unsigned>(country,8);if(!t||t>=nt)continue;
   auto name=tags+t*32;
   if(field<U>(name,16)!=3||field<U>(name,24)!=15)continue;
   unsigned k=code(name);
   if(k&&hostile[k]==epoch.load()&&!ships(country,t,v))return false;
  }
- if(gi>=c)return false;
- auto air=field<P>(byTag,gi*8);
+ if(germanSlot>=c)return false;
+ auto air=field<P>(byTag,germanSlot*8);
  if(!air||!array(air,0xe0,4096,records,nr)||nr<n)return false;
  // An unavailable pool must not be interpreted as no reserves.
  if(!wings(air,v)){++invalid;return false;}

@@ -1,4 +1,5 @@
 #pragma once
+#include <intrin.h>
 #include "hlym92.h"
 #include "joint109.h"
 #include "hlym97.h"
@@ -18,7 +19,9 @@ inline constexpr unsigned limit=2048;
 inline std::atomic<U> generation{1}, frames{}, rejected{}, flips{}, releases{}, echoes{}, vetoes{};
 inline std::atomic_flag lock=ATOMIC_FLAG_INIT;
 struct Guard {
-    Guard() noexcept {while(lock.test_and_set(std::memory_order_acquire)) {}}
+    Guard() noexcept {while(lock.test_and_set(std::memory_order_acquire)){
+        while(lock.test(std::memory_order_relaxed))_mm_pause();
+    }}
     ~Guard() {lock.clear(std::memory_order_release);}
 };
 struct Track {
@@ -248,6 +251,7 @@ inline bool answer(const int64_t* f,int64_t query,U now) noexcept {
         Guard guard;
         if(cache.generation!=generation.load())return false;
         hlym97::reset();
+        // 9320/9324 reuse this same validated heartbeat. Do not age the world here.
         landing110::warm=0;
         hlym95::lease.store(cmd==9319?0:((now<<2)|U(cmd-9316)));
         return true;

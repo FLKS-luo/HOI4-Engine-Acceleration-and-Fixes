@@ -3,6 +3,7 @@
 #include <windows.h>
 #include "hoi4_sigs.h"
 #include "supply_delivery.h"
+#include "test_shared_core.h"
 #include "sig_engine.h"
 #include "body_contract.h"
 #include "hoi4_startup.h"
@@ -1028,6 +1029,7 @@ int main(int argc, char** argv) {
     printf("[INFO] Mapped %s (SizeOfImage=0x%zX)\n", exe_path, img.size());
 
     if (!TestDelivery(reinterpret_cast<const uint8_t*>(img.data()),img.size())) return 3;
+    if (!core_test::run(img.data(),img.size())) return 3;
     wchar_t tmp_dir[MAX_PATH]{};
     GetTempPathW(MAX_PATH, tmp_dir);
     wcscat_s(tmp_dir, L"hoi4_perf_test_cache\\");

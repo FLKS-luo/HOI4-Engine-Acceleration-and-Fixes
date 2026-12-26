@@ -4,6 +4,7 @@
 #include <intrin.h>
 
 #include "hoi4_lpt_sched.h"
+#include "heaf_core.h"
 #include "hoi4_jzmc_accel.h"
 #include "hoi4_sigs.h"
 #include "hook_util.h"
@@ -358,6 +359,7 @@ __forceinline void RunLptFallbackWorker(void* arg,
         const uint32_t idx = disp.OriginalIndex(slot);
         const int32_t range_pair[2] = { static_cast<int32_t>(idx), static_cast<int32_t>(idx + 1u) };
         const uint64_t t0 = __rdtsc();
+        heaf::Worker scope(&disp==&g_disp_sup_hub);
         fb(cap_ptr, range_pair);
         RecordWorkerSlotCycles(disp, slot, __rdtsc() - t0, from_tail, spd_q8);
     }
@@ -590,6 +592,7 @@ void __fastcall DetourLambdaSupCtry(void* arg) {
         const uint32_t idx = g_disp_sup_ctry.OriginalIndex(slot);
         void* const obj    = slots[idx_data[idx]];
         const uint64_t t0  = __rdtsc();
+        heaf::Worker scope(true);
         if (obj) g_fn_sup_ctry_body(obj);
         RecordWorkerSlotCycles(g_disp_sup_ctry, slot, __rdtsc() - t0, from_tail, spd_q8);
     }

@@ -5,6 +5,7 @@
 #include <emmintrin.h>
 
 #include "hoi4_late_accel.h"
+#include "land_work.h"
 #include "bridge.hpp"
 #include "hoi4_kswi_jit.h"
 #include "hoi4_sigs.h"
@@ -2289,57 +2290,10 @@ struct LandMode5Arr {
     void*   alloc;
 };
 
-__forceinline void LandHeapPush(std::vector<LandHeapItem16>& h, int64_t f, uint32_t pid) {
-    int32_t idx = static_cast<int32_t>(h.size());
-    h.push_back(LandHeapItem16{ f, pid, 0u });
-    LandHeapItem16* const d = h.data();
-    while (idx > 0) {
-        const int32_t par = (idx - 1) >> 1;
-        if (d[par].f < d[idx].f) break;
-        const LandHeapItem16 tmp = d[par];
-        d[par] = d[idx];
-        d[idx] = tmp;
-        idx = par;
-    }
-}
-
-__forceinline LandHeapItem16 LandHeapPop(std::vector<LandHeapItem16>& h) noexcept {
-    LandHeapItem16* const d = h.data();
-    const LandHeapItem16 top = d[0];
-    const int32_t sz = static_cast<int32_t>(h.size()) - 1;
-    if (sz <= 0) {
-        h.clear();
-        return top;
-    }
-    d[0] = d[sz];
-    h.pop_back();
-    int32_t cur = 0;
-    for (;;) {
-        const int32_t l = cur * 2 + 1;
-        if (l >= sz) break;
-        const int32_t r = l + 1;
-        if (r < sz) {
-            const int64_t pf = d[cur].f;
-            const int64_t lf = d[l].f;
-            const int64_t rf = d[r].f;
-            if (pf < lf && pf < rf) break;
-            const int32_t pick = (lf < rf) ? l : r;
-            const LandHeapItem16 tmp = d[cur];
-            d[cur] = d[pick];
-            d[pick] = tmp;
-            cur = pick;
-        } else {
-            if (d[cur].f < d[l].f) break;
-            const LandHeapItem16 tmp = d[cur];
-            d[cur] = d[l];
-            d[l] = tmp;
-            break;
-        }
-    }
-    return top;
-}
-
 uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8_t* query) {
+    namespace rr=heaf::route;
+    if (rr::useNative(pathfinder,query,out_path,t_land_astar_tls.in_use))
+        return g_orig_land_astar(pathfinder,out_path,query);
     if (!pathfinder || !g_fn_land_precheck || !g_ctx.gamestate_slot || !g_ctx.off_gs_tag_to_idx || !g_ctx.off_gs_countries ||
         *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(pathfinder) + 0x48) != 1) {
         return g_orig_land_astar(pathfinder, out_path, query);
@@ -2406,7 +2360,7 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
     uint32_t* const closed_gen = tls.closed_gen.data();
     uint32_t* const node_gen   = tls.node_gen.data();
     LandNode24* const nodes    = tls.nodes.data();
-    tls.heap.clear();
+    size_t pending=0;
 
     using FnGetProvsWrap = const uint8_t* const* const*(__fastcall*)(void* gs_sub);
     void* const gs_sub = const_cast<uint8_t*>(gs + 8);
@@ -2432,9 +2386,11 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
     const int32_t map_w            = *reinterpret_cast<const int32_t*>(reinterpret_cast<const uint8_t*>(pathfinder) + 0x4C);
     const int32_t map_half         = map_w / 2;
 
-    node_gen[start_id] = gen;
-    nodes[start_id] = LandNode24{ static_cast<uint16_t>(start_id), 0u, 0u, 0LL, 0LL };
-    LandHeapPush(tls.heap, 0LL, static_cast<uint32_t>(start_id));
+    rr::Local work;
+    work.enabled=rr::valid && mode==2 && !heaf::read<uint32_t>(unit,8) &&
+                 !heaf::stats.routeFaults.load(std::memory_order_relaxed);
+    work.fastSpeed=work.enabled && strat_redep && rr::speedBound &&
+                   !heaf::stats.speedFaults.load(std::memory_order_relaxed);
 
     LandMode5Arr mode5_arr{ nullptr, 0, 0, g_land_default_alloc };
     struct Mode5Guard {
@@ -2456,8 +2412,47 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
     const int64_t strat_mul = *g_land_strat_speed_mul;
     const int64_t mode5_mul = static_cast<int64_t>(*g_land_mode5_war_mul);
 
-    while (!tls.heap.empty()) {
-        const LandHeapItem16 top = LandHeapPop(tls.heap);
+    rr::Order* order=rr::current;
+    const uint64_t partitionTick=(!order && work.enabled && !avoid_raw && heaf::tickDepth &&
+        !rr::sealedErrors.load())?heaf::currentTick.load():0;
+    bool auditPartition=false;
+    unsigned expanded=0;
+    if(partitionTick && rr::boundary.sealed(partitionTick,num_provs,start_id,goal_id,provs,
+        [&](rr::P from,rr::P to,rr::P e){
+            return g_fn_land_can_pass0(pathfinder,from,to,e,query) &&
+                   g_fn_land_can_pass2_extra(pathfinder,to,query);
+        })){
+        static thread_local uint64_t attempts{};
+        if(++attempts>32 && attempts%heaf::Policy::routePeriod){
+            ++rr::sealedHits;
+            return 0;
+        }
+        auditPartition=true;
+    }
+    bool replay=false;
+    if(order && !order->invalid) {
+        rr::Input k{};
+        k.world=gs;k.unit=unit;k.origin=start_prov;k.destination=goal_prov;
+        k.country=unit_ctry;k.diplomacy=unit_dip;k.speed=strat_mul;k.width=map_w;
+        k.nodes=nodes;k.provinces=provs;k.tags=tag_to_idx;k.countries=all_countries;
+        k.size=num_provs;k.source=start_id;k.goal=goal_id;k.countryCount=ctry_cnt;
+        k.index=unit_tag_pair[1];k.x=goal_x;k.y=goal_y;
+        if(!work.enabled || avoid_raw || !out_path || heaf::read<uint64_t>(out_path) ||
+           heaf::read<uint64_t>(out_path,8) || !rr::capture(k,query,pathfinder)) order->invalid=true;
+        else if(order->calls==1)order->before=k;
+        else replay=rr::reuse(k,nodes,node_gen,closed_gen,gen,[&](unsigned id,bool answer){
+            const auto* p=provs[id];
+            return p && rr::fixedList(p) && (g_fn_land_can_pass2_extra(pathfinder,p,query)!=0)==answer;
+        });
+    }
+    if(replay)found_result=1;
+    else {
+        node_gen[start_id]=gen;
+        nodes[start_id]=LandNode24{static_cast<uint16_t>(start_id),0u,0u,0LL,0LL};
+        rr::push(tls.heap,pending,0,start_id);
+    }
+    while (pending) {
+        const LandHeapItem16 top = rr::pop(tls.heap,pending);
         const int32_t cur_id = static_cast<int32_t>(top.prov_id);
         const uint8_t* const cur_prov = provs[cur_id];
 
@@ -2471,7 +2466,7 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
                         break;
                     }
                 }
-                g_fn_land_reconstruct(&nodes[cur_id], nodes, out_path);
+                // The sole output writer runs after the precheck/commit comparison.
             }
             found_result = 1u;
             break;
@@ -2479,6 +2474,7 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
 
         if (closed_gen[cur_id] == gen) continue;
         closed_gen[cur_id] = gen;
+        ++expanded;
 
         if (avoid_raw > 0) {
             uint32_t tmp_ctrl = 0u;
@@ -2504,6 +2500,9 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
             if (closed_gen[nbr_id] == gen) continue;
 
             const uint8_t* const next_prov = provs[nbr_id];
+            if(work.enabled && !strat_redep && !avoid_raw && node_gen[nbr_id]==gen &&
+               !heaf::read<int>(next_prov,0x17c) &&
+               work.loses(cur_g,heaf::read<int64_t>(edge,0x18),nodes[nbr_id].g))continue;
             bool can_pass = false;
             switch (mode) {
                 case 0:
@@ -2514,7 +2513,9 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
                     break;
                 case 2:
                     can_pass = (g_fn_land_can_pass0(pathfinder, cur_prov, next_prov, edge, query) != 0u) &&
-                               (g_fn_land_can_pass2_extra(pathfinder, next_prov, query) != 0u);
+                               work.pass(start_prov,next_prov,[&]{
+                                   return g_fn_land_can_pass2_extra(pathfinder,next_prov,query)!=0u;
+                               });
                     break;
                 case 3:
                     if (g_fn_land_can_pass0(pathfinder, cur_prov, next_prov, edge, query) != 0u) {
@@ -2602,9 +2603,15 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
                 const auto get_army_fn = (*reinterpret_cast<const FnGetArmy* const*>(unit))[0x40u / 8u];
                 if (get_army_fn(unit) != nullptr) {
                     int64_t spd_raw = 0LL;
-                    const int64_t base_spd = *g_fn_land_strat_speed(&spd_raw, cur_prov, next_prov, 0);
+                    const int64_t base_spd = work.speed(cur_prov,next_prov,[&]{
+                        return *g_fn_land_strat_speed(&spd_raw,cur_prov,next_prov,0);
+                    });
                     const int64_t speed = FixedDiv100k(base_spd * strat_mul);
                     if (speed != 0LL) {
+                        if(work.fastSpeed && node_gen[nbr_id]==gen &&
+                           rr::dominated(cur_g,edge_cost,speed,nodes[nbr_id].g)){
+                            ++work.saved;continue;
+                        }
                         const uint64_t chk = static_cast<uint64_t>(edge_cost) + 0x7FFFFFFFFFFFFFFEULL;
                         if (chk > 0xFFFFFFFFFFFFFFFCULL) {
                             edge_cost = static_cast<int64_t>(0xFFFFFFFFu);
@@ -2615,6 +2622,7 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
                 }
             }
 
+            if(work.enabled && node_gen[nbr_id]==gen && work.loses(cur_g,edge_cost,nodes[nbr_id].g))continue;
             const int64_t base_cost = edge_cost;
             uint32_t nbr_ctrl_tmp = 0u;
             const uint32_t nbr_ctrl_raw = *g_fn_land_prov_get_ctrl(next_prov, &nbr_ctrl_tmp);
@@ -2624,12 +2632,11 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
             const bool same_ctrl = (nbr_ctrl_raw == unit_tag_pair[0]) ||
                 (nbr_ctrl_raw != 0u && unit_tag_pair[0] != 0u && nbr_ctrl_idx == unit_tag_pair[1]);
             if (!same_ctrl) {
-                const bool at_war = (g_fn_land_is_at_war(unit_ctry, nbr_ctrl_pair) != 0u);
-                bool can_use = at_war;
-                if (!can_use) {
-                    const uint8_t* const* const rels = *reinterpret_cast<const uint8_t* const* const*>(unit_dip + 8);
-                    can_use = (g_fn_land_rel_can_use(rels[nbr_ctrl_idx]) != 0u);
-                }
+                const bool can_use=work.permitted(nbr_ctrl_raw,nbr_ctrl_idx,ctry_cnt,[&]{
+                    if(g_fn_land_is_at_war(unit_ctry,nbr_ctrl_pair))return true;
+                    auto rels=heaf::read<const uint8_t* const*>(unit_dip,8);
+                    return g_fn_land_rel_can_use(rels[nbr_ctrl_idx])!=0;
+                });
                 if (can_use) {
                     if (mode == 5) {
                         edge_cost = mode5_mul * base_cost;
@@ -2661,10 +2668,28 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
             nodes[nbr_id].parent_id = static_cast<uint16_t>(cur_id);
             nodes[nbr_id].g = new_g;
             nodes[nbr_id].f = new_g + h;
-            LandHeapPush(tls.heap, new_g + h, static_cast<uint32_t>(static_cast<uint16_t>(nbr_id)));
+            rr::push(tls.heap,pending,new_g+h,static_cast<uint16_t>(nbr_id));
         }
     }
 
+    if(auditPartition){
+        ++rr::sealedChecks;
+        if(found_result)++rr::sealedErrors;
+    }
+    if(partitionTick && !found_result && expanded>=1024 && node_gen[goal_id]!=gen)
+        rr::boundary.capture(partitionTick,num_provs,closed_gen,gen);
+    if(order && !order->invalid && !replay) {
+        if(order->calls==1 && found_result) {
+            order->gen=gen;
+            if(!rr::chain(*order,nodes,node_gen,closed_gen,gen,true))order->invalid=true;
+        } else if(order->compare) {
+            ++heaf::stats.routeChecks;
+            if(!found_result || !rr::chain(*order,nodes,node_gen,closed_gen,gen,false))
+                ++heaf::stats.routeFaults;
+        }
+    }
+    // Keep both native output vectors and callbacks, including the precheck.
+    if(found_result && out_path)g_fn_land_reconstruct(&nodes[goal_id],nodes,out_path);
     if(found_result)player200::onPath(gs,unit_tag_raw,start_id,goal_id);
     static thread_local uint32_t tl_land_hits = 0u;
     if ((++tl_land_hits & 31u) == 0u) {
@@ -5409,6 +5434,19 @@ bool InitLateAccel(uintptr_t host_base, const LateAccelContext& ctx) {
                       reinterpret_cast<void*>(&DetourLandAStar),
                       reinterpret_cast<void**>(&g_orig_land_astar))) {
             land_astar_hooked = true;
+            namespace rr=heaf::route;
+            rr::image=host_base;
+            rr::valid=s.pe_timestamp==0x6B201DE4u && s.pe_size_of_image==0x38b5000 &&
+                s.rva_land_astar==0xe9f690 && uintptr_t(g_fn_land_can_pass2_extra)==host_base+0xe9f0d0 &&
+                uintptr_t(g_fn_land_is_at_war)==host_base+0x7499d0 &&
+                uintptr_t(g_fn_land_rel_can_use)==host_base+0xd8c3e0 &&
+                uintptr_t(g_fn_land_reconstruct)==host_base+0xe9d230 && rr::compatible(host_base);
+            rr::speedBound=rr::valid && uintptr_t(g_fn_land_strat_speed)==host_base+0x19fd7a0 &&
+                rr::speedCompatible(host_base);
+            if(rr::valid)rr::bound=hook_late("HOI4_OrderRoute",0x156a260,5,
+                reinterpret_cast<void*>(&rr::run),reinterpret_cast<void**>(&rr::original));
+            heaf::actionBound=rr::bound;
+            heaf::speedBound=rr::speedBound;
         }
     }
 

@@ -10,6 +10,8 @@
 #include "x64_len_dec.h"
 #include "supply_witness.h"
 #include "supply_delivery.h"
+#include "heaf_memo.h"
+#include "supply_radius_game.h"
 #include "mimalloc.h"
 
 #include <algorithm>
@@ -53,6 +55,7 @@ SupplyPwchContext::FnArr4Resize      g_fn_arr4_resize     = nullptr;
 SupplyPwchContext::FnRH24TryEmplace  g_fn_rh24_emplace    = nullptr;
 SupplyPwchContext::FnRH12TryEmplace  g_fn_rh12_emplace    = nullptr;
 SupplyPwchContext::FnGaussMulLeaf    g_fn_gauss_mul_leaf  = nullptr;
+SupplyPwchContext::FnGaussMulLeaf    g_bound_gauss = nullptr;
 SupplyPwchContext::FnSparseLookup    g_fn_sparse_lookup   = nullptr;
 SupplyPwchContext::FnScoreEmplace16  g_fn_score_emplace16 = nullptr;
 bool                                 g_sparse_lookup_hooked          = false;
@@ -402,6 +405,9 @@ void __fastcall DetourUpdateSupply(uint8_t* supply_sys, uint8_t bIncremental) no
         g_rail_presence_epoch.fetch_add(1u, std::memory_order_acq_rel);
         g_stat_full_resets.fetch_add(1u, std::memory_order_relaxed);
     }
+#ifdef HEAF_DELIVERY_REUSE
+    delivery::Meter timer{delivery::sweepUs};
+#endif
     ++delivery::updateDepth;
     g_orig_update_supply(supply_sys, bIncremental);
     --delivery::updateDepth;
@@ -930,6 +936,7 @@ void __fastcall DetourSupplyHubProvDist(
     const uint8_t* r8_item,
     const uint8_t* r9_cache,
     const uint8_t* arg5_ctx) noexcept {
+    heaf::radius::witness(r9_cache,r8_item);
     if (!g_fn_gauss_mul_leaf || !g_fn_sparse_lookup || !g_fn_score_emplace16 ||
         !rdx_hub || !r8_item || !r9_cache || !arg5_ctx) {
         if (g_orig_supply_hub_prov_dist) {
@@ -939,7 +946,11 @@ void __fastcall DetourSupplyHubProvDist(
     }
 
     int64_t val_out = 0;
-    g_fn_gauss_mul_leaf(rcx_self, &val_out, rdx_hub, r8_item);
+    if (g_bound_gauss==g_fn_gauss_mul_leaf && heaf::warm()) {
+        val_out=heaf::scaleHub(rcx_self,r8_item,heaf::gauss.val);
+        static thread_local unsigned batched{};
+        if (++batched==4096) { heaf::add(heaf::stats.baseHits,4096); batched=0; }
+    } else g_fn_gauss_mul_leaf(rcx_self, &val_out, rdx_hub, r8_item);
 
     const int32_t cache_cnt = *reinterpret_cast<const int32_t*>(r9_cache + 0x14);
     if (cache_cnt > 0) {
@@ -960,8 +971,7 @@ void __fastcall DetourSupplyHubProvDist(
             hh.last_sess_epoch == cur_sess &&
             cache_data != nullptr &&
             hh.last_cache_snap.size() == static_cast<size_t>(cache_cnt) &&
-            std::memcmp(hh.last_cache_snap.data(), cache_data,
-                        static_cast<size_t>(cache_cnt) * sizeof(PairMotor8)) == 0) {
+            heaf::samePairs(hh.last_cache_snap.data(),cache_data,static_cast<size_t>(cache_cnt))) {
             hoist_hit = true;
         }
 
@@ -1515,6 +1525,7 @@ void InstallSupplyPwchHooks(uintptr_t base,
         : (sigs.rva_rh24_try_emplace ? reinterpret_cast<SupplyPwchContext::FnRH24TryEmplace>(base + sigs.rva_rh24_try_emplace) : nullptr);
     g_fn_rh12_emplace = ctx.rh12_emplace_fn ? ctx.rh12_emplace_fn
         : (sigs.rva_rh12_try_emplace ? reinterpret_cast<SupplyPwchContext::FnRH12TryEmplace>(base + sigs.rva_rh12_try_emplace) : nullptr);
+    g_bound_gauss = ctx.gauss_mul_leaf_fn;
     g_fn_gauss_mul_leaf = ctx.gauss_mul_leaf_fn ? ctx.gauss_mul_leaf_fn
         : (sigs.rva_gauss_mul_leaf ? reinterpret_cast<SupplyPwchContext::FnGaussMulLeaf>(base + sigs.rva_gauss_mul_leaf) : nullptr);
     g_fn_sparse_lookup = ctx.sparse_lookup_fn ? ctx.sparse_lookup_fn
@@ -1559,6 +1570,28 @@ void InstallSupplyPwchHooks(uintptr_t base,
                        hooks_installed, hooks_failed);
     }
 
+    if(g_orig_update_supply && sigs.pe_timestamp==0x6B201DE4u && sigs.pe_size_of_image==0x38b5000 &&
+       sigs.rva_supply_update_main==0xf4f230u) {
+        namespace radius=heaf::radius;
+        heaf::firstScore=radius::installFind(base);
+        if(heaf::checkBody(base,0x12b22a0,499,0x1242bc4cu))
+            heaf::frontier=InstallOneHook(base,"HOI4_SupplyFrontier",0x12b22a0,5,
+                reinterpret_cast<void*>(&radius::update),reinterpret_cast<void**>(&radius::originalRepair),
+                hooks_installed,hooks_failed);
+        if(heaf::frontier && g_orig_supply_hub_prov_dist && sigs.rva_gamestate_ptr==0x33ee030 &&
+           sigs.rva_tag_get_index==0xc0c530 && sigs.rva_supply_hub_prov_dist==0x12a3250 && radius::compatible(base)){
+            radius::module=base;
+            radius::writeScore=&DetourSupplyHubProvDist;
+            constexpr radius::Solve functions[]={radius::dispatch<0>,radius::dispatch<1>,
+                radius::dispatch<2>,radius::dispatch<3>,radius::dispatch<4>};
+            constexpr const char* names[]={"HOI4_RangePolicy","HOI4_RangeA","HOI4_RangeB","HOI4_RangeC","HOI4_RangeD"};
+            unsigned k=0;
+            for(;k<5;++k)
+                if(!InstallOneHook(base,names[k],radius::offsets[k],7,reinterpret_cast<void*>(functions[k]),
+                    reinterpret_cast<void**>(&radius::original[k]),hooks_installed,hooks_failed))break;
+            heaf::radiusBound=radius::enabled=(k==5);
+        }
+    }
     if (g_gamestate_slot && g_off_gs_tag_to_idx) {
         InstallOneHook(base, "HOI4_SupplyHubAllyMotor",
                        sigs.rva_supply_hub_ally_motor, sigs.near_supply_hub_ally_motor,
@@ -1577,6 +1610,8 @@ void InstallSupplyPwchHooks(uintptr_t base,
 }
 
 void OnSupplyPwchSessionReset() noexcept {
+    heaf::reset();
+    heaf::gauss.ok=0;
     for (uint32_t set_idx = 0u; set_idx < kSparseNumSets; ++set_idx) {
         g_sparse_set_gen[set_idx].gen.fetch_add(1u, std::memory_order_acq_rel);
     }

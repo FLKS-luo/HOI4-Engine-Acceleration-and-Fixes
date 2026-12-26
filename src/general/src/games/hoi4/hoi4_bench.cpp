@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include "hoi4_bench.h"
+#include "tick_speed.h"
 #include "bridge.hpp"
 #include "hoi4_sigs.h"
 #include "hoi4_startup.h"
@@ -12,6 +13,8 @@
 #include "hoi4_sim_accel.h"
 #include "hoi4_supply_pwch.h"
 #include "supply_delivery.h"
+#include "supply_radius.h"
+#include "land_boundary.h"
 #include "hoi4_kswi_jit.h"
 #include "hoi4_jzmc_accel.h"
 #include "hoi4_unit_ai_accel.h"
@@ -22,6 +25,9 @@
 #include "hook_util.h"
 #include "slab_alloc.h"
 #include "os_tune.h"
+#ifdef HEAF_TICK_PLACEMENT
+#include "tick_placement.h"
+#endif
 #include "fpu_guard.h"
 #include "async_log.h"
 #include "x64_len_dec.h"
@@ -85,9 +91,18 @@ void __fastcall DetourHourlyTick(void* game_state) {
     const double b0 = profile ? hoi4_frame::NowMs() : 0;
     player200::beginTick(game_state);
     const double b1 = profile ? hoi4_frame::NowMs() : 0;
-    ++hoi4_accel::delivery::tickDepth;
-    g_orig_hourly_tick(game_state);
-    --hoi4_accel::delivery::tickDepth;
+    heaf::beginTick();
+    {
+#ifdef HEAF_TICK_SPEED
+        heaf::tick_speed::Scope speed(game_state);
+#endif
+#ifdef HEAF_TICK_PLACEMENT
+        heaf::placement::Scope placement;
+#endif
+        g_orig_hourly_tick(game_state);
+    }
+    heaf::endTick();
+    heaf::recordActivity(hoi4_accel::delivery::accepted.load());
     const double b2 = profile ? hoi4_frame::NowMs() : 0;
     player200::finishTick();
     if (profile) {
@@ -167,6 +182,13 @@ bool InitHourlyBench(uintptr_t host_base, const BenchConfig& cfg, double plugin_
     const auto& s = hoi4_sigs::g_sigs;
     if (!s.rva_hourly_tick || s.near_hourly_tick < 5) return false;
 
+#ifdef HEAF_TICK_PLACEMENT
+    const auto& topo = eng::os::GetTopologyInfo();
+    if (cfg.allow_placement && topo.is_hybrid_p_e && !topo.is_wine_proton &&
+        s.pe_timestamp == 0x6B201DE4 && s.pe_size_of_image == 0x38B5000)
+        heaf::placement::policy.configure(true, GetActiveProcessorGroupCount(),
+                                         topo.logical_cpus, eng::os::GetPerfAffinityMask());
+#endif
     const uintptr_t addr = host_base + s.rva_hourly_tick;
     const size_t abs_len = sig_x64::AutoComputeNearLen(reinterpret_cast<const uint8_t*>(addr), 24, 14);
     void* orig = nullptr;
@@ -203,6 +225,11 @@ void WriteSummaryReport(const char* dll_dir, const char* pe_summary) {
         ? (g_last_tick_ms - g_first_tick_ms) / 1000.0 : 0.0;
 
     fprintf(fp, "=== %s v%s Summary ===\n", HOI4_PERF_PRODUCT_NAME, HOI4_PERF_VERSION_STR);
+#ifdef HEAF_TICK_PLACEMENT
+    const auto& pl = heaf::placement::policy;
+    fprintf(fp, "TickPlacement: eligible=%d moved=%u restored=%u faults=%u\n",
+            int(pl.expected != 0), pl.moved.load(), pl.restored.load(), pl.faults.load());
+#endif
     fprintf(fp, "PE        : %s (ts=0x%08X img=0x%X, sig_solve=%.2fms%s)\n",
             pe_summary ? pe_summary : "hoi4.exe",
             s.pe_timestamp, s.pe_size_of_image, s.solve_ms,
@@ -260,6 +287,7 @@ void WriteSummaryReport(const char* dll_dir, const char* pe_summary) {
             static_cast<unsigned long long>(fg.scripted_gui_skipped),
             static_cast<unsigned long long>(fg.present_calls),
             static_cast<unsigned long long>(fg.present_vsync_skipped));
+    if constexpr(heaf::tick_speed::enabled)heaf::tick_speed::report(fp);
     const auto zng  = ckit::zng::GetZlibBridgeStats();
     const auto st   = hoi4_startup::GetStartupAccelStats();
     const auto sv   = hoi4_save::GetSaveAccelStats();
@@ -360,7 +388,19 @@ void WriteSummaryReport(const char* dll_dir, const char* pe_summary) {
     hoi4_accel::GetUnitAiAccelStats(uai);
     hoi4_accel::GetRenderAccelStats(rnd);
     {
+        heaf::stats.report(fp);
+        fprintf(fp,"Bindings: order=%d speed=%d queue=%d radius=%d lookup=%d\n",
+            heaf::actionBound,heaf::speedBound,heaf::frontier,heaf::radiusBound,heaf::firstScore);
+        heaf::radius::report(fp);
+        heaf::printActivity(fp);
+        fprintf(fp,"Search bounds: divisions=%llu closed=%llu checked=%llu faults=%llu\n",
+            heaf::route::divisionSaved.load(),heaf::route::sealedHits.load(),
+            heaf::route::sealedChecks.load(),heaf::route::sealedErrors.load());
         namespace del = hoi4_accel::delivery;
+#ifdef HEAF_DELIVERY_REUSE
+        fprintf(fp,"SupplyWork: sweep_us=%llu batch_us=%llu reused_rows=%llu\n",
+                del::sweepUs.load(),del::batchUs.load(),del::reusedRows.load());
+#endif
         fprintf(fp, "SupplyDelivery: installed=%u merged_rows=%llu native_rows_in_mixed=%llu declined_batches=%llu checked=%llu mismatches=%llu\n",
                 unsigned(del::installed),del::accepted.load(),del::residual.load(),
                 del::declined.load(),del::checks.load(),del::failures.load());

@@ -5,6 +5,7 @@
 #include <intrin.h>
 
 #include "hoi4_unit_ai_accel.h"
+#include "heaf_memo.h"
 #include "hoi4_sigs.h"
 #include "hook_util.h"
 #include "x64_len_dec.h"
@@ -342,7 +343,7 @@ uint8_t LiveAiHasTagOverlap(void* tmpl, const int32_t* role_tags, int32_t role_t
 }
 
 uint8_t LiveAiIsTmplUsable(void* validator, void* tmpl, void*) noexcept {
-    return g_fn_ai_is_tmpl_usable(validator, tmpl, 0u);
+    return heaf::roles.lookup(uintptr_t(tmpl),[&]{return g_fn_ai_is_tmpl_usable(validator,tmpl,0u);});
 }
 
 uint32_t g_off_ai_dlc_flag  = 0xBE0u;
@@ -354,7 +355,9 @@ void* __fastcall DetourAiRoleTemplateScore(uint8_t* self,
                                            uint8_t ignore_role_tags,
                                            void* debug_log_vec,
                                            double* out_template_score) noexcept {
-    if (debug_log_vec != nullptr) {
+    if (debug_log_vec != nullptr || heaf::roles.active) {
+        heaf::roles.active=false;
+        heaf::roles.key={};
         return g_orig_ai_role_template_score(
             self, role, out_best_score, ignore_role_tags, debug_log_vec, out_template_score);
     }
@@ -393,11 +396,15 @@ void* __fastcall DetourAiRoleTemplateScore(uint8_t* self,
     };
 
     uint64_t hits = 0u;
+    heaf::roles.enter({heaf::currentTick.load(), heaf::stats.session.load(),
+                       uintptr_t(self),uintptr_t(templates),uintptr_t(tmpl_validator),
+                       uintptr_t(_ReturnAddress()),template_cnt});
     void* const res = ScoreAiRoleTemplatesLazy(
         templates, template_cnt, role_tags, role_tag_cnt,
         role_entries, role_entry_cnt, ctry_tag, tmpl_validator,
         g_ai_role_fp_scale, ignore_role_tags, g_off_ai_tmpl_flag,
         out_best_score, out_template_score, kLiveCb, &hits);
+    heaf::roles.leave();
     if (hits != 0u) {
         auto& st = LocalStats().ai_role_cache_hits;
         st.store(st.load(std::memory_order_relaxed) + hits, std::memory_order_relaxed);

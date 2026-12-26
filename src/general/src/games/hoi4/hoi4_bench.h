@@ -8,6 +8,7 @@ struct BenchConfig {
     uint32_t auto_exit_hours = 0;
     const char* dll_dir      = "";
     void (*on_first_tick)()  = nullptr;
+    bool     allow_placement = false;
 };
 
 bool InitHourlyBench(uintptr_t host_base, const BenchConfig& cfg, double plugin_init_ms);

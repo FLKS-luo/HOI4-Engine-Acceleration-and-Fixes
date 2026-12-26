@@ -50,7 +50,7 @@ static partial class Setup {
         bool remove=action=="remove",scan=action=="check";
         Need(scan||remove||action=="disable"||action=="daily"||action=="install"||action=="update","参数：install / update / check / remove");
         root=Path.GetFullPath(dir);
-        Console.WriteLine("HOI4 引擎加速与综合修复 v1.0.2 • 安装器 "+number+"\n"+root);
+        Console.WriteLine("HOI4 引擎加速与综合修复 v1.0.3 • 安装器 "+number+"\n"+root);
         if(action=="disable"){
             if(!Authorized()){Console.WriteLine("该目录未授权自动更新。");return 0;}
             Console.Write("输入 YES 取消自动更新：");
@@ -185,6 +185,27 @@ static partial class Setup {
         return 0;
     }
 
+    // QQ / direct downloads are not necessarily inside the Steam library.
+    static string FindGame(){
+        string local=Path.GetFullPath(Path.Combine(pkg,@"..\..\..\..\common\Hearts of Iron IV"));
+        if(File.Exists(Path.Combine(local,"hoi4.exe")))return local;
+        try{
+            string steam=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam","SteamPath",null) as string;
+            if(String.IsNullOrWhiteSpace(steam))return local;
+            var libraries=new List<string>{steam};
+            string vdf=Path.Combine(steam,@"steamapps\libraryfolders.vdf");
+            if(File.Exists(vdf))foreach(string line in File.ReadLines(vdf)){
+                string[] parts=line.Split('"');
+                if(parts.Length==5&&parts[1]=="path")libraries.Add(parts[3].Replace(@"\\",@"\"));
+            }
+            var games=libraries.Where(x=>x.Length>=3&&x[1]==':'&&(x[2]=='\\'||x[2]=='/'))
+                .Select(x=>Path.GetFullPath(Path.Combine(x,@"steamapps\common\Hearts of Iron IV")))
+                .Where(x=>File.Exists(Path.Combine(x,"hoi4.exe"))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if(games.Length==1)return games[0];
+        }catch(IOException){}catch(UnauthorizedAccessException){}catch(ArgumentException){}
+         catch(NotSupportedException){}catch(System.Security.SecurityException){}
+        return local;
+    }
     static int Main(string[] args){
         try{
             using(var gate=new Mutex(false,"Local\\HEAPlayerSetup")){
@@ -197,7 +218,7 @@ static partial class Setup {
                     Console.SetOut(writer);Console.SetError(writer);Console.WriteLine(DateTime.Now);
                     return Run(op,File.ReadAllText(consent));
                 }
-                string dir=args.Length>1?args[1]:Path.GetFullPath(Path.Combine(pkg,@"..\..\..\..\common\Hearts of Iron IV"));
+                string dir=args.Length>1?args[1]:(op=="disable"?pkg:FindGame());
                 if(op=="disable"&&File.Exists(consent))dir=File.ReadAllText(consent);
                 if(op!="disable"&&!File.Exists(Path.Combine(dir,"hoi4.exe"))){
                     Console.Write("请输入包含 hoi4.exe 的游戏目录：");dir=(Console.ReadLine()??"").Trim().Trim('"');

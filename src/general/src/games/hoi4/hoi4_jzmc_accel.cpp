@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "modifier_limits.h"
 #include <windows.h>
 #include <emmintrin.h>
 #include <intrin.h>
@@ -295,7 +296,7 @@ __forceinline void UnlockShadowStripe(uint32_t stripe) noexcept {
 __declspec(noinline) bool PopulateAndApplyModFlagSlow(
     uint32_t id, int64_t raw_val, int64_t* out_val) noexcept {
     const uint8_t* const db = g_mod_def_db_slot ? *g_mod_def_db_slot : nullptr;
-    if (!db) {
+    if (!heaf::mods::contains(g_mod_def_db_slot,id)) {
         return false;
     }
 
@@ -344,7 +345,7 @@ __declspec(noinline) bool PopulateAndApplyModFlagSlow(
 __forceinline bool IsJzmcModFlagFresh(uint32_t id, uint8_t fl) noexcept {
     if (g_mod_def_db_slot) {
         const uint8_t* const db = *g_mod_def_db_slot;
-        if (db != g_cached_db_ptr.load(std::memory_order_acquire)) {
+        if (!heaf::mods::contains(g_mod_def_db_slot,id) || db != g_cached_db_ptr.load(std::memory_order_acquire)) {
             return false;
         }
         if (std::atomic_ref<uint8_t>(g_mod_flags[id]).load(std::memory_order_relaxed) != fl) {
@@ -611,7 +612,7 @@ void __fastcall DetourModifierAddSingle(uint8_t* mod, const ModEntry* pair, int6
     if (g_e5_mod_add_batch_enabled && mod && pair) {
         const uint8_t* const db = g_mod_def_db_slot ? *g_mod_def_db_slot : nullptr;
         auto* const dst = reinterpret_cast<CModifierMutable*>(mod);
-        if (db && dst->allocator && dst->size >= 0 && dst->cap >= dst->size &&
+        if (db && heaf::mods::contains(g_mod_def_db_slot,pair->id) && dst->allocator && dst->size >= 0 && dst->cap >= dst->size &&
             (dst->size == 0 || dst->data != nullptr)) {
             const uint32_t id = pair->id;
             const uint32_t flags = *reinterpret_cast<const uint32_t*>(
@@ -742,6 +743,10 @@ void __fastcall DetourModifierAddModifier(
         uint32_t prev_id = 0u;
         for (int32_t i = 0; i < src_cnt; ++i) {
             const uint32_t id = src_data[i].id;
+            if(!heaf::mods::contains(g_mod_def_db_slot,id)) {
+                g_orig_mod_add_mod(dst_mod,src_wrapper,scale,scope_mask,name_opt);
+                return;
+            }
             const uint32_t flags = *reinterpret_cast<const uint32_t*>(
                 db + static_cast<int64_t>(static_cast<int32_t>(id)) * 0x78LL + 0x64LL);
             if ((flags & smask) == 0u || (flags & dmask) == 0u) {
@@ -906,7 +911,8 @@ void __fastcall DetourModifierCopyScaled(
 
     if (!db || !g_fn_std_str_assign ||
         dst->size != 0 || !dst->allocator || dst->cap < 0 || (dst->cap > 0 && !dst->data) ||
-        src_cnt < 0 || (src_cnt > 0 && !src->data) ||
+        src_cnt < 0 || (src_cnt > 0 && (!src->data ||
+            !heaf::mods::contains(g_mod_def_db_slot,src->data[src_cnt-1].id))) ||
         (need_children && (!g_fn_mod_children_resize || !g_fn_mod_create_breakdown))) {
         InvalidateShadowInternal(dst_mod);
         g_orig_mod_copy_scaled(dst_mod, src_mod, depth, keep_child_depth, scale_pos, scale_neg);
@@ -1031,7 +1037,8 @@ __forceinline void BindContainerScopeTarget(void* scope, const uint8_t* containe
 
 void __fastcall DetourDynModAddToModifier(uint8_t* container, uint8_t* dst_wrapper) noexcept {
     const uint8_t* const db = g_mod_def_db_slot ? *g_mod_def_db_slot : nullptr;
-    if (!container || !dst_wrapper || !g_dyn_mod_fast_ready || !db) {
+    if (!container || !dst_wrapper || !g_dyn_mod_fast_ready || !db ||
+        !heaf::mods::canApply(container,heaf::mods::count(g_mod_def_db_slot))) {
         g_orig_dyn_mod_add_to(container, dst_wrapper);
         return;
     }
@@ -3238,8 +3245,8 @@ bool RunJzmcAccelUnitTests() noexcept {
         *reinterpret_cast<uint32_t*>(fake_db.data() + 400u * 0x78u + 0x60u) = (1u << 4u);
         *reinterpret_cast<uint32_t*>(fake_db.data() + 400u * 0x78u + 0x68u) = 0x04u;
 
-        const uint8_t* db_ptr = fake_db.data();
-        g_mod_def_db_slot  = &db_ptr;
+        heaf::mods::Array db_ptr(fake_db.data(),fake_db.size());
+        g_mod_def_db_slot  = &db_ptr.items;
         g_dlc_mask_fn_slot = &s_fake_dlc_fn;
         OnJzmcSessionReset();
 
@@ -3296,8 +3303,8 @@ bool RunJzmcAccelUnitTests() noexcept {
 
         std::vector<uint8_t> big_db(10000u * 0x78u, 0u);
         *reinterpret_cast<uint32_t*>(big_db.data() + 5000u * 0x78u + 0x60u) = (1u << 4u);
-        const uint8_t* big_db_ptr = big_db.data();
-        g_mod_def_db_slot = &big_db_ptr;
+        heaf::mods::Array big_db_ptr(big_db.data(),big_db.size());
+        g_mod_def_db_slot = &big_db_ptr.items;
         OnJzmcSessionReset();
 
         ModEntry mixed_entries[12]{
@@ -3334,7 +3341,7 @@ bool RunJzmcAccelUnitTests() noexcept {
         if (st_after.jzmc_shadow_hits < st_before.jzmc_shadow_hits + 3u) return false;
         if (st_after.jzmc_zero_rejects < st_before.jzmc_zero_rejects + 1u) return false;
 
-        g_mod_def_db_slot = &db_ptr;
+        g_mod_def_db_slot = &db_ptr.items;
     }
 
     {
@@ -3842,7 +3849,7 @@ bool RunJzmcAccelUnitTests() noexcept {
             uint32_t fl = (id % 3u == 0u) ? 0x03u : ((id % 3u == 1u) ? 0x01u : 0x02u);
             *reinterpret_cast<uint32_t*>(fake_db.data() + id * 0x78u + 0x64u) = fl;
         }
-        const uint8_t* db_ptr = fake_db.data();
+        heaf::mods::Array db_ptr(fake_db.data(),fake_db.size());
         const auto prev_orig_add = g_orig_mod_add_mod;
         const auto prev_orig_sgl = g_orig_mod_add_single;
         const bool prev_e5_en    = g_e5_mod_add_batch_enabled;
@@ -3851,7 +3858,7 @@ bool RunJzmcAccelUnitTests() noexcept {
         g_orig_mod_add_mod = +[](uint8_t*, const uint8_t*, int64_t, int32_t, const void*) noexcept {
             ++s_orig_add_calls;
         };
-        g_mod_def_db_slot = &db_ptr;
+        g_mod_def_db_slot = &db_ptr.items;
         g_e5_mod_add_batch_enabled = true;
 
         auto make_mod = [&](uint8_t buf[0xB8], uint32_t dmask, int32_t bd_depth) {

@@ -1,9 +1,11 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include "modifier_limits.h"
 #include <windows.h>
 #include <emmintrin.h>
 #include <intrin.h>
 #include "hoi4_sim_accel.h"
+#include "heaf_memo.h"
 #include "bridge.hpp"
 #include "hoi4_supply_pwch.h"
 #include "hoi4_kswi_jit.h"
@@ -99,7 +101,7 @@ __forceinline void EnsureModFlagsSynced(const uint8_t* db, uint32_t cur_dlc) noe
 __forceinline bool IsSimModFlagFresh(uint32_t id, uint8_t fl) noexcept {
     if (g_mod_def_db_slot) {
         const uint8_t* const db = *g_mod_def_db_slot;
-        if (db != g_cached_db_ptr.load(std::memory_order_acquire)) {
+        if (!heaf::mods::contains(g_mod_def_db_slot,id) || db != g_cached_db_ptr.load(std::memory_order_acquire)) {
             return false;
         }
         if (std::atomic_ref<uint8_t>(g_mod_flags[id]).load(std::memory_order_relaxed) != fl) {
@@ -122,7 +124,7 @@ __forceinline bool IsSimModFlagFresh(uint32_t id, uint8_t fl) noexcept {
 __declspec(noinline) int64_t* ResolveAndApplyModSlow(
     const CModifierView* mod, int64_t* out, uint32_t id, int64_t raw_val) noexcept {
     const uint8_t* const db = g_mod_def_db_slot ? *g_mod_def_db_slot : nullptr;
-    if (!db) {
+    if (!heaf::mods::contains(g_mod_def_db_slot,id)) {
         return g_orig_mod_get ? g_orig_mod_get(mod, out, id) : (*out = 0, out);
     }
     const FnGetDlcMask fn = g_dlc_mask_fn_slot ? *g_dlc_mask_fn_slot : nullptr;
@@ -1819,7 +1821,7 @@ bool g_unit_supply_scan_hooked = false;
 
 __declspec(noinline) bool IsModIdAllowedSlow(uint32_t id) noexcept {
     const uint8_t* const db = g_mod_def_db_slot ? *g_mod_def_db_slot : nullptr;
-    if (!db) return true;
+    if (!heaf::mods::contains(g_mod_def_db_slot,id)) return false;
     const FnGetDlcMask fn = g_dlc_mask_fn_slot ? *g_dlc_mask_fn_slot : nullptr;
     const uint32_t cur_dlc = fn ? fn() : 0u;
     EnsureModFlagsSynced(db, cur_dlc);
@@ -1865,6 +1867,8 @@ void* __fastcall DetourUnitNeedSupplyScan(const uint8_t* container) noexcept {
                 const ModEntry* const mend = m + static_cast<int64_t>(mcnt);
                 for (; m != mend; ++m) {
                     const uint32_t id = m->id;
+                    if (!heaf::mods::contains(g_mod_def_db_slot,id))
+                        return g_orig_unit_supply_scan ? g_orig_unit_supply_scan(container) : nullptr;
                     if (id < kMaxCachedModIds) {
                         const uint8_t fl = std::atomic_ref<uint8_t>(g_mod_flags[id]).load(std::memory_order_relaxed);
                         if ((fl & 0x80u) != 0u && IsSimModFlagFresh(id, fl)) {
@@ -5427,21 +5431,12 @@ using FnGaussMulLeaf = int64_t*(__fastcall*)(
     const uint8_t* self, int64_t* out, const void* a3, const uint8_t* item);
 FnGaussMulLeaf g_orig_gauss_mul_leaf = nullptr;
 
-struct GaussNeg100kCache {
-    int64_t a   = 0;
-    int64_t b   = 0;
-    int64_t c   = 0;
-    int64_t val = 0;
-    uint8_t ok  = 0;
-};
-thread_local GaussNeg100kCache t_gauss_neg100k;
-
 int64_t* __fastcall DetourGaussMulLeaf(
     const uint8_t* self, int64_t* out, const void* /*a3*/, const uint8_t* item) noexcept {
     const int64_t ga = *g_gauss_a_ptr;
     const int64_t gb = *g_gauss_b_ptr;
     const int64_t gc = *g_gauss_c_ptr;
-    GaussNeg100kCache& c = t_gauss_neg100k;
+    auto& c = heaf::gauss;
     int64_t g;
     if (c.ok && c.a == ga && c.b == gb && c.c == gc) {
         g = c.val;
@@ -6567,9 +6562,12 @@ void __fastcall DetourSupplyParallelScoreAccum(void* task_wrap) {
     int32_t idx = counter->fetch_add(step, std::memory_order_acq_rel);
     if (idx >= total) return;
 
+    static thread_local heaf::Secondary<HubScoreMemoEntry> second;
+    uint64_t recovered=0;
     uint32_t hgen = ++t_hub_score_gen;
     if (hgen == 0u) {
         std::memset(t_hub_score_memo, 0, sizeof(t_hub_score_memo));
+        std::memset(second.slots,0,sizeof second.slots);
         hgen = 1u;
         t_hub_score_gen = 1u;
     }
@@ -6610,6 +6608,7 @@ void __fastcall DetourSupplyParallelScoreAccum(void* task_wrap) {
                     base_score = me.base_score;
                     factor     = me.factor;
                 } else {
+                    second.replace(me,hgen,hkey,unsigned(&me-hmemo),[&]() noexcept {
                     const uint8_t* const node = nodes_arr[node_idx];
                     const uint8_t* const sub  = *reinterpret_cast<const uint8_t* const*>(node + 0x80);
                     const uint8_t* const obj  = *reinterpret_cast<const uint8_t* const*>(sub + 0xB8) +
@@ -6655,10 +6654,7 @@ void __fastcall DetourSupplyParallelScoreAccum(void* task_wrap) {
                         }
                     }
 
-                    me.gen        = hgen;
-                    me.key        = hkey;
-                    me.base_score = base_score;
-                    me.factor     = factor;
+                    },base_score,factor,recovered);
                 }
 
                 const int64_t raw_score = base_score + bonus;
@@ -6691,6 +6687,7 @@ void __fastcall DetourSupplyParallelScoreAccum(void* task_wrap) {
         idx = counter->fetch_add(step, std::memory_order_acq_rel);
     } while (idx < total);
 
+    heaf::add(heaf::stats.scoreHits,recovered);
     if (local_fast_hits != 0u) {
         g_e4_score_fast_hits.fetch_add(local_fast_hits, std::memory_order_relaxed);
     }
@@ -11951,6 +11948,7 @@ bool InitSimAccel(uintptr_t host_base, const SimAccelConfig& cfg) {
             : nullptr;
         pwch_ctx.sparse_lookup_fn              = g_orig_sparse_lookup ? &DetourSparseIndexedLookup : nullptr;
         pwch_ctx.score_emplace16_fn            = nullptr;
+        heaf::ga=g_gauss_a_ptr; heaf::gb=g_gauss_b_ptr; heaf::gc=g_gauss_c_ptr;
         pwch_ctx.sparse_lookup_hooked          = (g_orig_sparse_lookup != nullptr);
         pwch_ctx.supply_prov_range_dtor_hooked = g_supply_prov_range_dtor_hooked;
         uint32_t inst = 0u, fail = 0u;
@@ -12078,12 +12076,23 @@ bool RunSimAccelUnitTests() {
     *reinterpret_cast<uint32_t*>(fake_db + 4 * 0x78 + 0x68) = 0x04u;
     *reinterpret_cast<uint32_t*>(fake_db + 4 * 0x78 + 0x60) = (1u << 4);
 
-    const uint8_t* db_ptr = fake_db;
+    heaf::mods::Array db_ptr(fake_db,sizeof fake_db);
     FnGetDlcMask dlc_fn = &FakeDlcMaskFn;
-    g_mod_def_db_slot = &db_ptr;
+    g_mod_def_db_slot = &db_ptr.items;
     g_dlc_mask_fn_slot = &dlc_fn;
     std::memset(g_mod_flags, 0, 64);
 
+    {
+        auto saved=g_orig_mod_get;
+        g_orig_mod_get=+[](const CModifierView*, int64_t* out, uint32_t)->int64_t*{ *out=-555;return out;};
+        ModEntry x{63,0,42}; CModifierView view{&x,1,1}; int64_t v=0;
+        if(*DetourModifierGetValue(&view,&v,63)!=42)return false;
+        db_ptr.size=63;
+        if(*DetourModifierGetValue(&view,&v,63)!=-555)return false;
+        db_ptr.size=64;
+        g_orig_mod_get=saved;
+        printf("[PASS] Definition bounds checked after in-place shrink\n");
+    }
     ModEntry entries[24]{};
     for (int i = 0; i < 24; ++i) {
         entries[i].id  = static_cast<uint32_t>(i * 2 + 1);
@@ -12833,7 +12842,7 @@ bool RunSimAccelUnitTests() {
         DetourSoundFadeUpdate(sf_obj, 1);
         if (s_sf_des != 1 || *reinterpret_cast<void**>(sf_obj + 0x10) != nullptr) return false;
 
-        g_mod_def_db_slot  = &db_ptr;
+        g_mod_def_db_slot  = &db_ptr.items;
         g_dlc_mask_fn_slot = &dlc_fn;
         std::memset(g_mod_flags, 0, 64);
         ModEntry m_disabled[1]{{3u, 0u, 100}};
@@ -14008,7 +14017,7 @@ bool RunSimAccelUnitTests() {
 
         int64_t ga10 = 100000LL, gb10 = 1000000LL, gc10 = 20000LL;
         g_gauss_a_ptr = &ga10; g_gauss_b_ptr = &gb10; g_gauss_c_ptr = &gc10;
-        t_gauss_neg100k.ok = 0u;
+        heaf::gauss.ok = 0u;
         alignas(16) uint8_t gm_tbl[64]{};
         *reinterpret_cast<int64_t*>(gm_tbl + 32) = 50000LL;
         alignas(16) uint8_t gm_self[32]{};
@@ -15579,8 +15588,8 @@ bool RunSimAccelUnitTests() {
         alignas(16) uint8_t provs[5][0xE0]{};
         alignas(16) uint8_t geos[5][0xE0]{};
         alignas(16) uint8_t edges[5][2 * 0x30]{};
-        alignas(16) uint8_t reg_ok[0x40]{};
-        *reinterpret_cast<int32_t*>(reg_ok + 0x10) = 1;
+        alignas(16) uint8_t reg_ok[0x60]{};
+        *reinterpret_cast<int32_t*>(reg_ok + 0x58) = 1;
         alignas(16) uint8_t canal_obj[0x40]{};
         const uint8_t* prov_ptrs[5]{ provs[0], provs[1], provs[2], provs[3], provs[4] };
         const uint8_t* const* prov_hdr = prov_ptrs;
@@ -16334,8 +16343,8 @@ bool RunMpOosRegressionUnitTests() {
         static const FnGetDlcMask s_live_dlc_fn = +[]() noexcept -> uint32_t { return s_live_dlc; };
         alignas(64) uint8_t live_db[16 * 0x78]{};
         *reinterpret_cast<uint32_t*>(live_db + 5 * 0x78 + 0x68) = 0x02u;
-        const uint8_t* live_db_ptr = live_db;
-        g_mod_def_db_slot  = &live_db_ptr;
+        heaf::mods::Array live_db_ptr(live_db,sizeof live_db);
+        g_mod_def_db_slot  = &live_db_ptr.items;
         g_dlc_mask_fn_slot = &s_live_dlc_fn;
 
         g_session_bus.Reset();

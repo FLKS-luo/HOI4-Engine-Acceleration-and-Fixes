@@ -20,17 +20,18 @@ def compile_setup(out,number,fixture=None):
         f.write('static class Channel {public static readonly string Repo="%s",Key="%s";}'%(repo,key))
     subprocess.run([CSC,*flags,'/r:Microsoft.CSharp.dll','/nologo','/platform:x64','/optimize+','/out:'+str(out/'Setup.exe'),ROOT/'installer/Setup.cs',ROOT/'installer/Updates.cs',gen,*([fixture] if fixture else [])],check=True)
     gen.unlink()
-def package():
+def package(frozen=None):
     general=ROOT/'src/general'
-    core=general/'src/build/hoi4_perf_accel.dll'
+    core=frozen/'hoi4_perf_accel.dll' if frozen else general/'src/build/hoi4_perf_accel.dll'
     data=core.read_bytes()
-    required=[b'HOI4 Engine Acceleration & Fixes',b'1.0.2',b'Winter180_Front',b'Optional_LandPool',b'HQ184_ResidualPlacement',b'HQ126Damage',b'HQ126Units',b'WinterDelete',b'[HEAF] Optional adapter bound']
+    required=[b'player-full-210',b'TickPlacement:',b'TickSpeed:',b'HOI4 Engine Acceleration & Fixes',b'1.0.3\x00',b'Winter180_Front',b'Optional_LandPool',b'HQ184_ResidualPlacement',b'HQ126Damage',b'HQ126Units',b'WinterDelete',b'[HEAF] Optional adapter bound']
     forbidden=[b'-private',b'hlym_hq',b'HLYM_SUPPLY_TRACE',b'HLYM-Perf-HQ198',b'HLYM-Research-Private']
+    forbidden.extend([b'PlaceRow:',b'CutTiming:',b'StageTiming:'])
     if not all(x in data for x in required) or any(x in data for x in forbidden):raise ValueError('unexpected core identity')
     revision=int((ROOT/'installer/revision.txt').read_text('ascii'))
     out=ROOT/f'dist/integrated-rc200i-r{revision}'
     (out/'payload').mkdir(parents=True,exist_ok=False)
-    shutil.copyfile(ROOT/'build/version.dll',out/'payload/version.dll')
+    shutil.copyfile(frozen/'version.dll' if frozen else ROOT/'build/version.dll',out/'payload/version.dll')
     shutil.copyfile(core,out/'payload'/core.name)
     compile_setup(out,revision)
     for name,action in [('自动安装并授权以后自动更新','optin'),('取消自动更新','disable'),('自动安装','install'),('更新','update'),('自动卸载','remove'),('检查冲突','check')]:

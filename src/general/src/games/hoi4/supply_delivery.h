@@ -1,10 +1,14 @@
 #pragma once
+#include "heaf_core.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <new>
+#ifdef HEAF_DELIVERY_REUSE
+#include <chrono>
+#endif
 
 // Delivery tables are owned by the hourly supply sweep. No pointer or
 // computed result is reused across sweeps, countries or saved games.
@@ -19,7 +23,7 @@ struct Record { int key; unsigned slot; Byte* owner; U64 supply, cost, extra; in
 static_assert(sizeof(Request)==40 && offsetof(Request,key)==32);
 static_assert(sizeof(Record)==48 && offsetof(Record,owner)==8 && offsetof(Record,tag)==44);
 constexpr int maxRows = 1048576, maxTables = 8192;
-inline thread_local unsigned tickDepth{}, updateDepth{};
+inline thread_local unsigned updateDepth{};
 inline thread_local bool busy{};
 inline Sweep fallback{};
 inline Add nativeAdd{};
@@ -46,14 +50,42 @@ struct Table {
     bool skip;
 };
 struct Index { int key, input; };
-struct Plan {
+#ifdef HEAF_DELIVERY_REUSE
+inline std::atomic<U64> sweepUs{},batchUs{},reusedRows{};
+struct Meter {
+    using Clock=std::chrono::steady_clock;
+    std::atomic<U64>& sum;
+    Clock::time_point start=Clock::now();
+    ~Meter() {
+        sum.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(
+            Clock::now()-start).count(),std::memory_order_relaxed);
+    }
+};
+#endif
+// Scratch holds integer indices only. Every plan owns its buffers while
+// active; nested calls cannot borrow live storage. Never cache world pointers.
+template<class T> struct Buffer {
+    std::unique_ptr<T[]> data;
+    int capacity{};
+    bool fit(int n) noexcept {
+        if(n<=capacity) return true;
+        const int next=std::min(maxRows, std::max(n,capacity+capacity/2));
+        data.reset(new(std::nothrow) T[next]);
+        capacity=data ? next : 0;
+        return capacity!=0;
+    }
+    T* get() const noexcept {return data.get();}
+    T& operator[](int i) const noexcept {return data[i];}
+};
+struct Scratch {
+    Buffer<uint16_t> group;
+    Buffer<Index> keys,temp;
+};
+struct Plan : Scratch {
     uint16_t buckets[2*maxTables];
     Table tables[maxTables];
     Range ranges[2*maxTables+1];
     int count, spans, selected;
-    std::unique_ptr<uint16_t[]> group;
-    std::unique_ptr<Index[]> keys;
-    std::unique_ptr<Index[]> temp;
     bool span(const void* p,size_t bytes) noexcept {
         if (!bytes) return true;
         const auto addr=reinterpret_cast<uintptr_t>(p);
@@ -84,7 +116,14 @@ struct Plan {
         int split=0;
         for (int i=1;i<t.size;++i) {
             if (a[i-1].key>=a[i].key) {
-                if (split || a[i-1].key==a[i].key) return false;
+                if (a[i-1].key==a[i].key) return false;
+                if (split) {
+                    // More than two runs: sort compact indices, not live records.
+                    // Equal keys are still rejected before the first write.
+                    std::sort(a,a+t.size,[](Index x,Index y){return x.key<y.key;});
+                    split=0;
+                    break;
+                }
                 split=i;
             }
         }
@@ -107,9 +146,10 @@ struct Plan {
         count=spans=selected=0;
         if (!span(items,sizeof(Request)*n)) return false;
         std::memset(buckets,0,sizeof buckets);
-        group.reset(new(std::nothrow) uint16_t[n]);
-        keys.reset(new(std::nothrow) Index[n]);
-        if (!group || !keys) return false;
+#ifdef HEAF_DELIVERY_REUSE
+        if (group.capacity>=n && keys.capacity>=n) reusedRows.fetch_add(n,std::memory_order_relaxed);
+#endif
+        if (!group.fit(n) || !keys.fit(n)) return false;
         int largest=0;
         for (int i=0;i<n;++i) {
             const auto& r=items[i];
@@ -125,8 +165,7 @@ struct Plan {
         }
         std::sort(ranges,ranges+spans,[](Range a,Range b){return a.lo<b.lo;});
         for (int j=1;j<spans;++j) if (ranges[j-1].hi>ranges[j].lo) return false;
-        temp.reset(new(std::nothrow) Index[largest]);
-        if (!temp) return false;
+        if (!temp.fit(largest)) return false;
         int offset=0;
         for (int i=0;i<count;++i) {
             tables[i].start=offset;
@@ -201,23 +240,33 @@ struct Plan {
     }
 };
 inline void __fastcall settle(Byte* country) {
-    if (!tickDepth || !updateDepth || busy || !country || !nativeAdd ||
+    if (!heaf::tickDepth || !updateDepth || busy || !country || !nativeAdd ||
         failures.load(std::memory_order_relaxed)) return fallback(country);
     auto* owner=read<Byte*>(country+0x78);
     auto* input=read<Byte*>(country+0x80);
     if (!owner || !input) return fallback(country);
     const int n=read<int>(input+0x10c);
-    if (n<32768 || n>maxRows) return fallback(country);
+    if (n<256 || n>maxRows) return fallback(country);
     const auto* items=read<Request*>(input+0x100);
     std::unique_ptr<Plan> plan(new(std::nothrow) Plan);
-    if (!plan || !plan->prepare(items,n) || plan->selected<n/2) {
+    if (!plan) return fallback(country);
+#ifdef HEAF_DELIVERY_REUSE
+    Meter timer{batchUs};
+    static thread_local Scratch cache;
+    struct Lease {
+        Scratch& buffers;
+        explicit Lease(Scratch& b) noexcept : buffers(b) {std::swap(buffers,cache);}
+        ~Lease(){std::swap(buffers,cache);}
+    } lease(*plan);
+#endif
+    if (!plan->prepare(items,n) || plan->selected<n/4) {
         declined.fetch_add(1,std::memory_order_relaxed);
         return fallback(country);
     }
     const int tag=read<int>(owner+8);
     struct Guard { Guard(){busy=true;} ~Guard(){busy=false;} } guard;
     static std::atomic<U64> samples{};
-    if (checks.load(std::memory_order_relaxed)<16 || (samples.fetch_add(1,std::memory_order_relaxed)%256)==0) {
+    if (checks.load(std::memory_order_relaxed)<16 || (samples.fetch_add(1,std::memory_order_relaxed)%heaf::Policy::deliveryPeriod)==0) {
         plan->observe(items,tag,country,fallback);
         return;
     }

@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "hoi4_frame_gov.h"
+#include "heaf_core.h"
+#include "tick_speed.h"
 #include "hoi4_sim_accel.h"
 #include "hoi4_sigs.h"
 #include "frame_governor_core.h"
@@ -96,8 +98,21 @@ inline bool ShouldSkipVisualFrame(double now_ms, bool& out_is_bg) noexcept {
         }
         return false;
     }
-    if (g_cfg.fg_speed5_decouple && g_speed5_active.load(std::memory_order_relaxed)) {
-        return g_gov.ShouldSkipForegroundVisuals(now_ms);
+    const bool estimated=g_speed5_active.load(std::memory_order_relaxed);
+    const int speed=heaf::tick_speed::level();
+    if (g_cfg.fg_speed5_decouple && heaf::tick_speed::fast(speed,estimated)) {
+        if (g_gmap_hooked && g_render_hooked && g_anim_hooked) {
+            const double done=heaf::lastCompletion.load(std::memory_order_acquire);
+            const double shown=BitsToDbl(g_last_render_bits.load(std::memory_order_relaxed));
+            if(done>0 && shown<done) return false; // first frame after a tick
+            if(!estimated)++heaf::tick_speed::missed;
+            if(heaf::tickDepth && done>0 && now_ms>=shown && now_ms-shown<heaf::Policy::renderGap &&
+               heaf::idle(g_gov.HasPendingUserInputMessage(),g_gov.GetInputIdleMs())) {
+                ++heaf::stats.visuals;
+                return true;
+            }
+        }
+        return estimated && g_gov.ShouldSkipForegroundVisuals(now_ms);
     }
     return false;
 }
@@ -139,6 +154,14 @@ void __fastcall DetourGraphicalMapUpdate(void* gmap, void* camera, float dt, voi
         if (latch_age >= 0.0 && latch_age < 25.0) {
             is_bg = g_sgui_skip_was_bg;
             skip  = g_sgui_skip_frame && (is_bg || !g_gov.HasPendingUserInputMessage());
+            if constexpr(heaf::tick_speed::enabled){
+                if(skip && !is_bg && !g_speed5_active.load(std::memory_order_relaxed))
+                    skip=ShouldSkipVisualFrame(now_ms,is_bg);
+                const int speed=heaf::tick_speed::level();
+                if(skip && !is_bg && ((speed>=0 && speed!=4) ||
+                    BitsToDbl(g_last_render_bits.load(std::memory_order_relaxed)) <
+                    heaf::lastCompletion.load(std::memory_order_acquire)))skip=false;
+            }
         } else {
             skip = ShouldSkipVisualFrame(now_ms, is_bg);
         }
@@ -147,6 +170,10 @@ void __fastcall DetourGraphicalMapUpdate(void* gmap, void* camera, float dt, voi
     }
 
     if (skip) {
+        if constexpr(heaf::tick_speed::enabled){
+            if(!is_bg && !g_speed5_active.load(std::memory_order_relaxed) && heaf::tick_speed::level()==4)
+                ++heaf::tick_speed::rescued;
+        }
         g_accum_gmap_dt += dt;
         if (g_accum_gmap_dt > 0.1f) g_accum_gmap_dt = 0.1f;
         g_skip_render_this_frame = true;
@@ -210,6 +237,7 @@ uint8_t __fastcall DetourSwapChainPresent(void* d3d_dev) {
         } else if (g_cfg.startup_skip_vsync && !g_seen_first_tick.load(std::memory_order_relaxed)) {
             skip_vsync = true;
         } else if ((g_cfg.startup_skip_vsync || g_cfg.fg_speed5_decouple) &&
+                   heaf::tick_speed::fast(heaf::tick_speed::level(),true) &&
                    g_speed5_active.load(std::memory_order_relaxed)) {
             const double now_ms = g_gov.NowMs();
             if (g_gov.IsSimRecentlyActive(now_ms, 900.0)) {
@@ -218,6 +246,16 @@ uint8_t __fastcall DetourSwapChainPresent(void* d3d_dev) {
         }
     }
 
+    if constexpr(heaf::Policy::extendPresent) {
+        const int speed=heaf::tick_speed::level();
+        if (!skip_vsync && (speed<0 || speed==4) && g_cfg.fg_speed5_decouple && heaf::tickDepth && d3d_dev &&
+            g_off_present_vsync && g_gov.IsSimRecentlyActive(g_gov.NowMs(),900.) &&
+            g_gov.IsProcessForeground(false) &&
+            heaf::idle(g_gov.HasPendingUserInputMessage(),g_gov.GetInputIdleMs())) {
+            ++heaf::stats.unsynced;
+            skip_vsync=true;
+        }
+    }
     if (skip_vsync) {
         auto* vsync_byte = reinterpret_cast<uint8_t*>(d3d_dev) + g_off_present_vsync;
         const uint8_t orig = *vsync_byte;
@@ -252,6 +290,11 @@ bool InitFrameGovernor(uintptr_t host_base, const FrameGovConfig& cfg) {
     }
 
     const auto& s = hoi4_sigs::g_sigs;
+    if constexpr(heaf::tick_speed::enabled){
+        const auto* image=reinterpret_cast<const uint8_t*>(host_base);
+        heaf::tick_speed::slotAddress=heaf::tick_speed::contract(image,s.pe_timestamp,s.pe_size_of_image,s.rva_gamestate_ptr)
+            ? image+s.rva_gamestate_ptr : nullptr;
+    }
     bool any = false;
 
     if (s.rva_ingame_idler_rndr && s.near_ingame_idler_rndr >= 5) {
@@ -342,6 +385,7 @@ bool InitFrameGovernor(uintptr_t host_base, const FrameGovConfig& cfg) {
 void NotifyHourlyTick(double start_ms, double end_ms) noexcept {
     g_seen_first_tick.store(true, std::memory_order_relaxed);
     g_gov.NotifySimActiveAt(end_ms);
+    heaf::lastCompletion.store(end_ms,std::memory_order_release);
 
     if (g_prev_tick_start_ms > 0.0) {
         const double period_ms = start_ms - g_prev_tick_start_ms;

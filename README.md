@@ -1,32 +1,31 @@
 ﻿# HOI4 引擎加速与综合修复
-**HOI4 Engine Acceleration & Fixes · v1.0.2**　·　[English](#english)　·　[下载 / Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases)
+**HOI4 Engine Acceleration & Fixes · v1.0.3**　·　[English](#english)　·　[下载 / Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases)
 
 面向《钢铁雄心 IV》的独立引擎插件。重点减少开局加载、战时补给与寻路、每日结算和存档时的重复计算。原版可直接使用，不要求安装任何其他模组。
 
 **适用范围：** Windows x64 · HOI4 1.20.2.1.0f3f（cd8b）· 本版以单人非铁人模式为测试范围。实际改善取决于处理器、战局和模组组合。
 
-## v1.0.2 更新内容 · r207
+## v1.0.3 更新内容 · r210
 
-- **各国补给交付**：将大型批次中发往同一目标的新记录一次合入，减少重复搬移。不改变补给量与定点精度。容量不足、键重复等情况交回原流程，表空间重叠则整批回退。首批和后续抽检由游戏实际执行；发现差异，本次进程停用该项加速。
-- **陆路与铁路**：同一地点找到更低代价的路线后，跳过队列里已过时的候选项，减少重复搜索。
-- **补给**：为一部分需要反复查询的国家记录建立索引，其他规模沿用原查找方式。
-- **可选模组联动**：修正读档后调度状态的重建，并收紧前线补位检查。
-- **诊断**：在每日计时表末尾追加分段耗时；原有列保持不变。
+- **全速模式**：在受支持的混合架构 CPU 上，如果游戏把模拟线程固定在中间位置的单个能效核，小时结算时临时改用性能核，完成后恢复。退出后可在插件摘要的 TickPlacement 查看切换、恢复与异常次数。
+- **陆军命令**：同一条命令从预检查到提交，若单位状态、目标、通行条件和路径记录仍吻合，可省去第二次搜索。其他单位不共享这条路线。
+- **全球补给**：按五类规则分别核对范围搜索、逐步摩托化上限和输出顺序；扩大可一次合并的交付批次。异常时保留原版计算，不重放已经写入的结果。
+- **其他**：复用同一小时、同一上下文内的模板检查；按实际修正值表长检查索引。前台五速、无输入时合并重复画面，保留每次推进后的首帧。
 
 源码提交不会触发自动更新。只有正式版发布到 Releases 后，开启自动更新的安装才会收到推送。
 
 ## 安装
 
-1. 正式版发布后，在 Releases 下载并完整解压 **HEAF-v1.0.2-Windows-x64.zip**。已从工坊下载？在 Paradox 启动器中找到组件，点击「在文件夹中显示」即可。
+1. 从 QQ 群或 Releases 下载并完整解压 **HEAF-v1.0.3-Windows-x64.zip**。已从工坊下载？在 Paradox 启动器中找到组件，点击「在文件夹中显示」即可。
 2. 保留文件夹，关闭游戏和启动器。
 3. **只选一个**：双击 `自动安装.bat`，或双击 `自动安装并授权以后自动更新.bat`。
-4. 核对游戏目录和冲突提示，输入 `YES` 确认安装。选择自动更新的玩家，再按提示输入 `AUTO` 授权。
+4. 安装器会查找 Steam 游戏库。找不到或有多份时，粘贴包含 hoi4.exe 的文件夹路径。核对游戏目录和冲突提示，输入 `YES` 确认安装。选择自动更新的玩家，再按提示输入 `AUTO` 授权。
 
 **看到「安装成功」后，重新启动游戏即可。** 无需额外设置，也不用等待游戏内弹窗。
 
 > 已装其他加速器？先运行 `检查冲突.bat`。本组件优先使用 `version.dll`。确认后会备份并替换或停用列出的冲突文件，HOI4-MT 等依赖原入口的插件可能失效。不想替换就取消。未识别的插件不会被删除，也不能保证兼容。
 
-## v1.0.2 功能
+## v1.0.3 功能
 
 | 场景 | 具体优化与修复 |
 | --- | --- |
@@ -63,13 +62,13 @@
 
 ## English
 
-**HOI4 Engine Acceleration & Fixes v1.0.2** is a standalone performance plugin for Hearts of Iron IV. It works with the base game and does not require another mod. The release targets Windows x64 and HOI4 1.20.2.1.0f3f (cd8b). Testing focuses on non-Ironman single-player games. Gains vary with hardware, campaigns and mods.
+**HOI4 Engine Acceleration & Fixes v1.0.3** is a standalone performance plugin for Hearts of Iron IV. It works with the base game and does not require another mod. The release targets Windows x64 and HOI4 1.20.2.1.0f3f (cd8b). Testing focuses on non-Ironman single-player games. Gains vary with hardware, campaigns and mods.
 
 ### Install
 
 When a stable release is available, download the Windows package below. Pushing source code or saving a release draft does not trigger updates.
 
-1. Download **HEAF-v1.0.2-Windows-x64.zip** from [Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases) and extract the entire archive. For Workshop installs, select **Show in folder** in the Paradox Launcher.
+1. Download **HEAF-v1.0.3-Windows-x64.zip** from [Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases) and extract the entire archive. For Workshop installs, select **Show in folder** in the Paradox Launcher.
 2. Keep that folder open. Close the game and launcher.
 3. Double-click **one** file: `自动安装.bat` for a standard install, or `自动安装并授权以后自动更新.bat` to opt into daily updates.
 4. Check the game path and any conflict warnings. Enter `YES` to install. Enter `AUTO` at the separate prompt only if you want automatic updates.
@@ -78,11 +77,11 @@ When a stable release is available, download the Windows package below. Pushing 
 
 Already using another accelerator? Run `检查冲突.bat` first. Confirming installation backs up and replaces the listed conflicting files. Other plugins that depend on the original `version.dll`, including HOI4-MT, may stop working. Cancel to keep them unchanged.
 
-### Changes in v1.0.2 · r207
+### Changes in v1.0.3 · r210
 
-Large supply deliveries across countries are grouped by destination and merged once. Unsupported destinations use the original operation. Overlapping buffers cause the entire sweep to fall back. The game executes sampled sweeps; any mismatch disables this optimization for the process.
+On supported hybrid systems, the full-speed profile temporarily moves hourly simulation off the single efficiency core selected by the game, then restores the original affinity. The installer also checks Steam libraries for standalone downloads.
 
-Land and rail searches skip superseded queue entries. Selected supply lookups use an index. Optional mod integrations rebuild scheduling state after loading a save and recheck reinforcements. The daily timing table retains its existing columns and adds a breakdown of tick time.
+A validated route may be reused at commitment within one order. Supply range planning checks five policies independently, including intermediate motor levels and publication order. More delivery batches can merge by destination. Other changes include scoped template checks, live modifier bounds and idle speed-five frame coalescing. Unsupported cases use the game’s own code.
 
 ### Features
 

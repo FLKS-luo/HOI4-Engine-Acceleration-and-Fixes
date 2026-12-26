@@ -436,6 +436,7 @@ void InitPlugin(HMODULE hMod) {
     hoi4_bench::BenchConfig b_cfg{};
     b_cfg.log_bench       = GetPrivateProfileIntA("general", "log_bench", 1, ini) != 0;
     b_cfg.auto_exit_hours = static_cast<uint32_t>(GetPrivateProfileIntA("general", "auto_exit_hours", 0, ini));
+    b_cfg.allow_placement = pin_hybrid && !sub_disabled("threadpool");
     b_cfg.dll_dir         = g_dll_dir;
     b_cfg.on_first_tick   = &ReclaimStartupVfsOnFirstTick;
     const bool bench_ok = sub_disabled("bench")

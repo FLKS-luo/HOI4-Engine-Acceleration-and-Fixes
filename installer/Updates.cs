@@ -7,6 +7,7 @@ using System.Security.Principal;
 using System.Text.RegularExpressions;
 using System.Linq;
 
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 static partial class Setup {
 #if FIXTURE
     static string home=Path.Combine(pkg,"home");

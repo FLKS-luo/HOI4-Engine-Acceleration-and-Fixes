@@ -6,6 +6,7 @@
 #include "cpu_features.h"
 #include "hook_util.h"
 #include <algorithm>
+#include <bit>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -559,6 +560,37 @@ void SteerSimThreadToPerfCores(bool hard_pin_perf) {
     if (g_pSetThreadCpuSets && !g_perf_sets.empty()) {
         g_pSetThreadCpuSets(cur_thr, g_perf_sets.data(), static_cast<ULONG>(g_perf_sets.size()));
     }
+}
+
+// Empty, exact P, exact E, or foreign/unsupported. Never broaden affinity.
+using ReadCpuSets=BOOL (WINAPI*)(HANDLE,PULONG,ULONG,PULONG);
+int CurrentWorkerPreference() noexcept {
+    static auto read=reinterpret_cast<ReadCpuSets>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetThreadSelectedCpuSets"));
+    ULONG ids[64],n=0;
+    if(!read || !read(GetCurrentThread(),ids,64,&n) || n>64)return -1;
+    if(!n)return 0;
+    auto match=[&](const auto& set) {
+        return set.size()==n && std::is_permutation(ids,ids+n,set.begin());
+    };
+    return match(g_perf_sets)?1:match(g_bg_sets)?2:-1;
+}
+bool CanBorrowPerformance(int expected) noexcept {
+    const auto& t=GetTopologyInfo();
+    if(t.is_wine_proton || !t.is_hybrid_p_e || t.is_asymmetric_l3 || t.has_soc_lpe ||
+       !t.bg_cpu_set_count || !t.perf_cpu_set_count || t.logical_cpus>64 ||
+       t.logical_cpus!=t.perf_cpu_set_count+t.bg_cpu_set_count ||
+       int(t.perf_cpu_set_count)!=std::popcount(g_perf_affinity_mask) ||
+       GetActiveProcessorGroupCount()!=1)return false;
+    static auto read=reinterpret_cast<ReadCpuSets>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetProcessDefaultCpuSets"));
+    DWORD_PTR mask{},system{};GROUP_AFFINITY affinity{};
+    ULONG ids[64],n=0;
+    return read && read(GetCurrentProcess(),ids,64,&n) && !n &&
+        GetProcessAffinityMask(GetCurrentProcess(),&mask,&system) && mask==system &&
+        std::popcount(mask)==int(t.logical_cpus) &&
+        GetThreadGroupAffinity(GetCurrentThread(),&affinity) &&
+        !affinity.Group && affinity.Mask==mask && CurrentWorkerPreference()==expected;
 }
 
 void SteerBackgroundThreadToEfficiencyCores() {

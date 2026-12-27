@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "supply_balance.h"
 #include <immintrin.h>
 #include "hoi4_threadpool.h"
 #include "hoi4_sigs.h"
@@ -289,6 +290,7 @@ void __fastcall DetourWorkerWakeN(void* lane_ptr, int32_t count) {
 }
 
 uint8_t __fastcall DetourWorkerTryPop(void* worker_ctx, void** out_task) {
+    heaf::balance::finish();
     if (!worker_ctx || !out_task) {
         return g_orig_try_pop(worker_ctx, out_task);
     }
@@ -351,6 +353,7 @@ uint8_t __fastcall DetourWorkerTryPop(void* worker_ctx, void** out_task) {
         if (!popped) return false;
 
         IncTlsBatched<&g_fast_pop_hits>();
+        heaf::balance::take(*out_task);
         RecordPoolWorkTimestamp(__rdtsc());
         cascade_wake_if_more_work();
         return true;
@@ -400,6 +403,7 @@ uint8_t __fastcall DetourWorkerTryPop(void* worker_ctx, void** out_task) {
 
     const uint8_t keep = g_orig_try_pop(worker_ctx, out_task);
     if (keep && *out_task != nullptr) {
+        heaf::balance::take(*out_task);
         RecordPoolWorkTimestamp(__rdtsc());
         if (g_cfg.worker_wake_cascade) {
             cascade_wake_if_more_work();
@@ -514,6 +518,7 @@ void WaitTaskStateSlow(const volatile uint8_t* state_ptr, bool active) noexcept 
 }
 
 void __fastcall DetourTaskWait(const void* task) {
+    // Publish only the ordinary main-thread wait, after the fast path.
     IncTlsBatched<&g_wait_calls>();
     if (!task) return;
 
@@ -528,6 +533,7 @@ void __fastcall DetourTaskWait(const void* task) {
     }
 
     const bool active = g_in_hourly_tick.load(std::memory_order_relaxed) != 0u;
+    heaf::balance::Wait lease(impl);
     WaitTaskStateSlow(state_ptr, active);
 }
 
@@ -705,7 +711,9 @@ uint64_t __fastcall DetourWorkerEntry(void* worker_ctx) {
                 g_pinned_perf.fetch_add(1, std::memory_order_relaxed);
             } else {
                 t_is_ecore_worker = true;
-                eng::os::SteerBackgroundThreadToEfficiencyCores();
+                const bool free=eng::os::CanBorrowPerformance(0);
+                const bool set=eng::os::SteerThreadHandleToEfficiencyCores(GetCurrentThread());
+                heaf::balance::efficient=free && set && eng::os::CurrentWorkerPreference()==2;
                 g_pinned_eff.fetch_add(1, std::memory_order_relaxed);
             }
         } else {
@@ -714,6 +722,9 @@ uint64_t __fastcall DetourWorkerEntry(void* worker_ctx) {
             g_pinned_eff.fetch_add(1, std::memory_order_relaxed);
         }
     }
+    heaf::balance::normal=worker_ctx && *reinterpret_cast<const int32_t*>(
+        static_cast<const uint8_t*>(worker_ctx)+g_off_worker_prio)>=1;
+    heaf::balance::WorkerExit exitBalance;
     return g_orig_worker_entry(worker_ctx);
 }
 

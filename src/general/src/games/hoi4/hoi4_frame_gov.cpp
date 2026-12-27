@@ -100,7 +100,7 @@ inline bool ShouldSkipVisualFrame(double now_ms, bool& out_is_bg) noexcept {
     }
     const bool estimated=g_speed5_active.load(std::memory_order_relaxed);
     const int speed=heaf::tick_speed::level();
-    if (g_cfg.fg_speed5_decouple && heaf::tick_speed::fast(speed,estimated)) {
+    if (g_cfg.fg_speed5_decouple && heaf::tick_speed::allowVisualSkip(speed,estimated)) {
         if (g_gmap_hooked && g_render_hooked && g_anim_hooked) {
             const double done=heaf::lastCompletion.load(std::memory_order_acquire);
             const double shown=BitsToDbl(g_last_render_bits.load(std::memory_order_relaxed));
@@ -158,7 +158,7 @@ void __fastcall DetourGraphicalMapUpdate(void* gmap, void* camera, float dt, voi
                 if(skip && !is_bg && !g_speed5_active.load(std::memory_order_relaxed))
                     skip=ShouldSkipVisualFrame(now_ms,is_bg);
                 const int speed=heaf::tick_speed::level();
-                if(skip && !is_bg && ((speed>=0 && speed!=4) ||
+                if(skip && !is_bg && (!heaf::tick_speed::allowVisualSkip(speed,false) ||
                     BitsToDbl(g_last_render_bits.load(std::memory_order_relaxed)) <
                     heaf::lastCompletion.load(std::memory_order_acquire)))skip=false;
             }

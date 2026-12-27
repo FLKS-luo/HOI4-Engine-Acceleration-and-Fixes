@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "supply_balance.h"
 #include "supply_radius.h"
 #include "hook_util.h"
 
@@ -166,6 +167,9 @@ template<int K> void __fastcall dispatch(P sys,P params,int id,P hub,P dest,P co
     }
     if(!ok){++l.errors;++stats.rangeFaults;} // Never replay after a write.
 }
+inline const B* __fastcall liveScore(Key a,const B* first,const B* last,Key b) noexcept {
+    return balance::job.score(a,first,last,b,&find);
+}
 inline bool installFind(uintptr_t base) noexcept {
     if(!checkBody(base,0x12b99c0,0x16d5,0xe2fb02d1u))return false;
     // Existing x64 call area. Both keys are zero extended by the caller.
@@ -174,7 +178,7 @@ inline bool installFind(uintptr_t base) noexcept {
     B replacement[]={0x44,0x8b,0x4c,0x24,0x68,0x48,0xb8,0,0,0,0,0,0,0,0,0xff,0xd0,
         0x48,0x8b,0xd0,0x48,0x85,0xd2,0x90,0x0f,0x85,0,0,0,0};
     static_assert(sizeof replacement==sizeof oldLoop);
-    const uintptr_t method=reinterpret_cast<uintptr_t>(&find);
+    const uintptr_t method=reinterpret_cast<uintptr_t>(&liveScore);
     constexpr int jump=0x12baff0-0x12baeb2-sizeof replacement;
     std::memcpy(replacement+7,&method,8);
     std::memcpy(replacement+26,&jump,4);

@@ -81,7 +81,18 @@ inline bool respond(const char* name,int n,I query,const I* f,bool temporary) no
  if(!hlym93::packet(name,9,n,query))return false;
  if(query==9353*hlym92::scale){
    constexpr auto s=hlym92::scale;
-   if(hq119::country(f[1])!=hq119::code("GER"))return false;
+   const auto country=hq119::country(f[1]);
+   if(!country)return false;
+   if(f[0]==-183*s){
+     const int sid=hlym93::sidOf(f[2]);
+     return sid>0&&winter180::campaign(183,unsigned(sid),country==hq119::code("GER")?0:country);
+   }
+   if(country!=hq119::code("GER"))return false;
+   if(f[0]==-181*s)return f[2]>=0&&f[2]<=2*s&&f[2]%s==0&&winter180::campaign(181,U(f[2]/s),0);
+   if(f[0]==-182*s){
+     const int sid=hlym93::sidOf(f[2]);
+     return sid>0&&winter180::campaign(182,unsigned(sid),0);
+   }
    if(f[0]==-126*s||f[0]==-135*s){
      if(f[2]<0||f[2]>2*s||f[2]%s)return false;
      winter180::Guard guard;

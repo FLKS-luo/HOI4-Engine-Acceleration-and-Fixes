@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "modifier_limits.h"
 #include <windows.h>
+#include "supply_balance.h"
 #include <emmintrin.h>
 #include <intrin.h>
 #include "hoi4_sim_accel.h"
@@ -4764,9 +4765,29 @@ const uint8_t* __fastcall DetourBSearch40(const uint8_t* arr_hdr, const int32_t*
     const uint8_t* base = *reinterpret_cast<const uint8_t* const*>(arr_hdr);
     const int32_t  n    = *reinterpret_cast<const int32_t*>(arr_hdr + 0x0C);
     const uint8_t* const end = base + static_cast<ptrdiff_t>(n) * 40;
+    auto& task=heaf::balance::job;
+    const bool local=task.task && uintptr_t(_ReturnAddress())==heaf::balance::caller;
+    if(local)task.row(arr_hdr);
     if (n <= 0) return end;
 
     const uint64_t target = PackSignedPair64(key[0], key[1]);
+    // The 40-byte table is sorted by signed key pairs. Prove lower_bound
+    // again from both live neighbours; the hint never caches a row.
+    bool learn=local && n>=8 && !heaf::balance::totals.hintErrors.load();
+    const uint8_t* predicted=nullptr;
+    if(learn && task.cooldown){--task.cooldown;learn=false;}
+    if(learn && task.position>=0 && task.position<=n){
+        auto pair=[](const uint8_t* p){
+            return PackSignedPair64(heaf::read<int32_t>(p),heaf::read<int32_t>(p,4));
+        };
+        auto p=base+size_t(task.position)*40;
+        if((p==base || pair(p-40)<target) && (p==end || pair(p)>=target)){
+            predicted=p!=end && pair(p)==target?p:end;
+            task.misses=0;
+            if(++task.hits%4096)return predicted;
+        }
+    }
+    const uint8_t* start=base;
     size_t len = static_cast<size_t>(n);
     while (len > 0u) {
         const size_t half = len >> 1;
@@ -4778,13 +4799,20 @@ const uint8_t* __fastcall DetourBSearch40(const uint8_t* arr_hdr, const int32_t*
         base = less ? (mid + 40u) : base;
         len  = less ? (len - half - 1u) : half;
     }
+    if(learn){
+        ++task.audits;
+        task.position=int((base-start)/40);
+        if(!predicted && ++task.misses==3){task.cooldown=125;task.misses=0;}
+    }
+    const uint8_t* actual=end;
     if (base != end) {
         const uint64_t bk = PackSignedPair64(
             *reinterpret_cast<const int32_t*>(base),
             *reinterpret_cast<const int32_t*>(base + 4));
-        if (bk == target) return base;
+        if (bk == target) actual=base;
     }
-    return end;
+    if(predicted && predicted!=actual)++heaf::balance::totals.hintErrors;
+    return actual;
 }
 
 using FnSupplyMotorReq = void(__fastcall*)(uint8_t* self, const uint8_t* arg2);
@@ -10680,6 +10708,9 @@ bool InitSimAccel(uintptr_t host_base, const SimAccelConfig& cfg) {
                                               reinterpret_cast<void*>(&DetourBSearch40),
                                               &orig)) {
                 g_orig_bsearch40 = reinterpret_cast<FnBSearch40>(orig);
+                if(s.pe_timestamp==0x6b201de4 && s.pe_size_of_image==0x38b5000 &&
+                   s.rva_bsearch40==0x12a3470 && heaf::checkBody(host_base,0x12b8650,104,0x9e65c617))
+                    heaf::balance::caller=host_base+0x12b8680;
                 ++g_wave10_hooked;
                 any = true;
             }

@@ -47,6 +47,12 @@ struct Scope {
 inline bool fast(int speed,bool estimated) noexcept {
     return speed<0?estimated:speed==4;
 }
+// The active tick is the only lifetime in which the speed reader is valid.
+// Outside it, never rely on a previous fast streak to suppress a foreground frame.
+inline constexpr bool allowVisualSkip(int speed,bool estimated) noexcept {
+    if constexpr(enabled)return speed==4;
+    else return speed<0?estimated:speed==4;
+}
 inline void report(FILE* f) noexcept {
     fprintf(f,"TickSpeed: bound=%d five=%llu lower=%llu unknown=%llu missed=%llu rescued=%llu\n",
         int(slotAddress!=nullptr),five.load(),lower.load(),unknown.load(),missed.load(),rescued.load());

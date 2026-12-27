@@ -57,6 +57,8 @@ void SteerSimThreadToPerfCores(bool hard_pin_perf = true);
 void SteerBackgroundThreadToEfficiencyCores();
 
 bool SteerThreadHandleToPerfCores(void* hThread, bool hard_pin_perf = false);
+int CurrentWorkerPreference() noexcept;
+bool CanBorrowPerformance(int expected=2) noexcept;
 bool SteerThreadHandleToEfficiencyCores(void* hThread);
 
 uint64_t GetPerfAffinityMask();

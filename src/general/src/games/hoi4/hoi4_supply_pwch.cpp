@@ -409,6 +409,7 @@ void __fastcall DetourUpdateSupply(uint8_t* supply_sys, uint8_t bIncremental) no
     delivery::Meter timer{delivery::sweepUs};
 #endif
     ++delivery::updateDepth;
+    heaf::balance::Sweep sweep;
     g_orig_update_supply(supply_sys, bIncremental);
     --delivery::updateDepth;
 }
@@ -936,6 +937,7 @@ void __fastcall DetourSupplyHubProvDist(
     const uint8_t* r8_item,
     const uint8_t* r9_cache,
     const uint8_t* arg5_ctx) noexcept {
+    heaf::balance::revoke();
     heaf::radius::witness(r9_cache,r8_item);
     if (!g_fn_gauss_mul_leaf || !g_fn_sparse_lookup || !g_fn_score_emplace16 ||
         !rdx_hub || !r8_item || !r9_cache || !arg5_ctx) {
@@ -1590,6 +1592,8 @@ void InstallSupplyPwchHooks(uintptr_t base,
                 if(!InstallOneHook(base,names[k],radius::offsets[k],7,reinterpret_cast<void*>(functions[k]),
                     reinterpret_cast<void**>(&radius::original[k]),hooks_installed,hooks_failed))break;
             heaf::radiusBound=radius::enabled=(k==5);
+            heaf::balance::bound=heaf::radiusBound && heaf::firstScore && delivery::installed &&
+                g_update_supply_hooked && heaf::balance::bodies(base);
         }
     }
     if (g_gamestate_slot && g_off_gs_tag_to_idx) {
@@ -1610,6 +1614,7 @@ void InstallSupplyPwchHooks(uintptr_t base,
 }
 
 void OnSupplyPwchSessionReset() noexcept {
+    heaf::balance::revoke();
     heaf::reset();
     heaf::gauss.ok=0;
     for (uint32_t set_idx = 0u; set_idx < kSparseNumSets; ++set_idx) {

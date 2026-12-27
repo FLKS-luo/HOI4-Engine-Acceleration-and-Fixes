@@ -707,6 +707,20 @@ PhysfsAsyncSaveSpool::SpoolWriteHandle* PhysfsAsyncSaveSpool::TakeHandle(const v
     return h;
 }
 
+// Only predict the capacity of a new, otherwise empty spool. Never carry
+// data or a handle between saves, and leave explicit reserve policies alone.
+static constexpr size_t predictedReserve(uint64_t last,size_t initial,size_t limit) noexcept {
+    constexpr size_t mib=1024*1024, unit=8*mib;
+    if(initial!=4*mib || last<4*mib || last>120*mib)return initial;
+    size_t wanted=(size_t(last)+mib+unit-1)/unit*unit;
+    return wanted<=limit?wanted:initial;
+}
+static_assert(predictedReserve(95ull<<20,4u<<20,128u<<20)==(96u<<20));
+static_assert(predictedReserve(120ull<<20,4u<<20,128u<<20)==(128u<<20));
+static_assert(predictedReserve(96ull<<20,4u<<20,100u<<20)==(4u<<20));
+static_assert(predictedReserve(95ull<<20,2u<<20,128u<<20)==(2u<<20));
+static_assert(predictedReserve(121ull<<20,4u<<20,128u<<20)==(4u<<20));
+
 void* PhysfsAsyncSaveSpool::OpenSpoolHandle(const char* write_dir_utf8, const char* rel_fname_utf8) {
     std::wstring full_target;
     if (!NormalizeUtf8SavePathW(write_dir_utf8, rel_fname_utf8, full_target)) {
@@ -719,6 +733,15 @@ void* PhysfsAsyncSaveSpool::OpenSpoolHandle(const char* write_dir_utf8, const ch
     h->target_path = std::move(full_target);
     if (initial_reserve_bytes_ > 0u) {
         try {
+            if(!active_handles_.load() && !pending_commits_.load()){
+                const auto t=spool_.telemetry();
+                if(t.jobs_completed && !t.jobs_failed && !t.pending_jobs){
+                    const auto hint=predictedReserve(t.last_raw_bytes,initial_reserve_bytes_,max_spool_bytes_);
+                    if(hint>initial_reserve_bytes_){
+                        try { h->buf.reserve(hint); } catch (...) { /* use normal capacity */ }
+                    }
+                }
+            }
             h->buf.reserve(initial_reserve_bytes_);
         } catch (...) {
             delete h;
@@ -758,8 +781,9 @@ bool PhysfsAsyncSaveSpool::TryWriteBytes(void* handle, const void* buf, uint64_t
         return false;
     }
     ScopedSrwExclusive lk(reinterpret_cast<SRWLOCK*>(&handles_srw_storage_));
-    auto it = handles_.find(handle);
-    if (it == handles_.end()) return false;
+    // A save normally has one writer handle. Other PHYSFS files must still fall through.
+    auto it = handles_.size() == 1 ? handles_.begin() : handles_.find(handle);
+    if (it == handles_.end() || it->first != handle) return false;
     out_ret = WriteBytesLocked(it->second, buf, len);
     return true;
 }
@@ -769,8 +793,8 @@ bool PhysfsAsyncSaveSpool::TryWriteObjects(void* handle, const void* buf, uint32
         return false;
     }
     ScopedSrwExclusive lk(reinterpret_cast<SRWLOCK*>(&handles_srw_storage_));
-    auto it = handles_.find(handle);
-    if (it == handles_.end()) return false;
+    auto it = handles_.size() == 1 ? handles_.begin() : handles_.find(handle);
+    if (it == handles_.end() || it->first != handle) return false;
     if (obj_sz == 0u || obj_cnt == 0u) {
         out_ret = 0;
         return true;

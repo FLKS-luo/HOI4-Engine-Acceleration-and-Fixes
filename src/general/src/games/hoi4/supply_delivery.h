@@ -1,4 +1,5 @@
 #pragma once
+#include "supply_balance.h"
 #include "heaf_core.h"
 #include <algorithm>
 #include <atomic>
@@ -46,7 +47,7 @@ struct Table {
     Byte* address;
     Record* data;
     I64 limit, after;
-    int used, room, start, size, filled;
+    int used, room, start, size, prefix;
     bool skip;
 };
 struct Index { int key, input; };
@@ -110,13 +111,15 @@ struct Plan : Scratch {
         buckets[h]=uint16_t(count+1);
         return count++;
     }
-    bool eligible(const Table& t) noexcept {
+    bool eligible(Table& t) noexcept {
         // Stable partitioning by destination exposes one or two sorted runs.
         Index* a=keys.get()+t.start;
         int split=0;
+        bool reordered=false;
         for (int i=1;i<t.size;++i) {
             if (a[i-1].key>=a[i].key) {
                 if (a[i-1].key==a[i].key) return false;
+                reordered=true;
                 if (split) {
                     // More than two runs: sort compact indices, not live records.
                     // Equal keys are still rejected before the first write.
@@ -132,13 +135,22 @@ struct Plan : Scratch {
                        [](Index x,Index y){return x.key<y.key;});
             std::memcpy(a,temp.get(),t.size*sizeof(Index));
         }
-        for (int i=1;i<t.used;++i) if (t.data[i-1].key>=t.data[i].key) return false;
+        // A single run was already checked for strict increase. Recheck
+        // adjacent keys after sorting or merging runs, including the tail.
+        if (reordered) for (int i=1;i<t.size;++i) if (a[i-1].key==a[i].key) return false;
+        // Check the live order as the collision scan advances. The pair
+        // ending at j has already been checked on entry to each iteration.
         int j=0;
         for (int i=0;i<t.size;++i) {
-            if (i && a[i-1].key==a[i].key) return false;
-            while (j<t.used && t.data[j].key<a[i].key) ++j;
-            if (j<t.used && t.data[j].key==a[i].key) return false;
+            while (j<t.used && t.data[j].key<a[i].key) {
+                ++j;
+                if (j<t.used && t.data[j-1].key>=t.data[j].key) return false;
+            }
+            if (j==t.used) { t.prefix=i; break; }
+            if (t.data[j].key==a[i].key) return false;
         }
+        // A last input below the live maximum leaves an unchecked tail.
+        for (++j;j<t.used;++j) if (t.data[j-1].key>=t.data[j].key) return false;
         return true;
     }
     bool prepare(const Request* items,int n) noexcept {
@@ -171,9 +183,11 @@ struct Plan : Scratch {
             tables[i].start=offset;
             offset+=tables[i].size;
         }
+        // Grow each filled prefix in request order. Eligibility trims
+        // it to the part that must be interleaved with existing records.
         for (int i=0;i<n;++i) {
             Table& t=tables[group[i]];
-            keys[t.start+t.filled++]={items[i].key,i};
+            keys[t.start+t.prefix++]={items[i].key,i};
         }
         for (int i=0;i<count;++i) {
             Table& t=tables[i];
@@ -183,7 +197,15 @@ struct Plan : Scratch {
         return selected>0;
     }
     void merge(const Table& t,const Request* items,int tag,Record* rows) const noexcept {
-        int old=t.used, add=t.size, dst=old+add;
+        // Keys above the last live record have known final
+        // offsets. Stream that suffix forward, then merge the prefix
+        // backwards below it. The two writes never overlap.
+        const Index* a=keys.get()+t.start;
+        for (int i=t.prefix;i<t.size;++i) {
+            const Request& r=items[a[i].input];
+            assign(rows[t.used+i],Record{a[i].key,0,t.address,r.supply,r.cost,r.extra,a[i].key,tag});
+        }
+        int old=t.used, add=t.prefix, dst=old+add;
         while (add) {
             const Index& last=keys[t.start+add-1];
             if (old && rows[old-1].key>last.key) {
@@ -198,15 +220,55 @@ struct Plan : Scratch {
     static I64 ratio(const Table& t) noexcept {
         return t.limit==0 ? 100000 : t.after*100000/t.limit;
     }
-    void publish(const Request* items,int tag) const noexcept {
-        for (int i=0;i<count;++i) {
+    int publishRange(const Request* items,int tag,int start,int end) const noexcept {
+        int written=0;
+        for (int i=start;i<end;++i) {
             const Table& t=tables[i];
             if (t.skip) continue;
             merge(t,items,tag,t.data);
+            written+=t.size;
             store(t.address+0x40,t.after);
             store(t.address+0x30,ratio(t));
             store(t.address+0x5c,t.used+t.size);
         }
+        return written;
+    }
+    // prepare() proved full extents disjoint before any write. Workers own
+    // whole tables. Only the calling thread can invoke a native callback.
+    struct Batch {
+        const Plan* plan;
+        const Request* items;
+        int tag;
+        std::atomic<int> cursor{},helped{};
+        int run() noexcept {
+            int total=0;
+            for(;;){
+                int start=cursor.fetch_add(16,std::memory_order_relaxed);
+                if(start>=plan->count)return total;
+                total+=plan->publishRange(items,tag,start,(std::min)(start+16,plan->count));
+            }
+        }
+        static void CALLBACK work(PTP_CALLBACK_INSTANCE,void* self,PTP_WORK) noexcept {
+            auto& batch=*static_cast<Batch*>(self);
+            batch.helped+=batch.run();
+        }
+    };
+    void publish(const Request* items,int tag) const noexcept {
+        if(count>=256 && selected>=65536 && updateDepth==1 && heaf::tickDepth==1 &&
+           heaf::balance::sweeping==1 && !failures.load()){
+            Batch batch{this,items,tag};
+            if(auto work=CreateThreadpoolWork(&Batch::work,&batch,nullptr)){
+                for(int i=0;i<3;++i)SubmitThreadpoolWork(work);
+                int mine=batch.run();
+                WaitForThreadpoolWorkCallbacks(work,TRUE);
+                CloseThreadpoolWork(work);
+                ++heaf::balance::totals.batches;
+                heaf::balance::totals.rows+=batch.helped.load();
+                if(mine+batch.helped.load()!=selected)++failures;
+                return;
+            }
+        }
+        publishRange(items,tag,0,count);
     }
     // Compare a bounded sample with the real sweep. The engine is the
     // only writer on these calls, including the mismatch case.
@@ -240,6 +302,7 @@ struct Plan : Scratch {
     }
 };
 inline void __fastcall settle(Byte* country) {
+    heaf::balance::publish();
     if (!heaf::tickDepth || !updateDepth || busy || !country || !nativeAdd ||
         failures.load(std::memory_order_relaxed)) return fallback(country);
     auto* owner=read<Byte*>(country+0x78);

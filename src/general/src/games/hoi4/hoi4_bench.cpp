@@ -13,6 +13,7 @@
 #include "hoi4_sim_accel.h"
 #include "hoi4_supply_pwch.h"
 #include "supply_delivery.h"
+#include "gui_post.h"
 #include "supply_radius.h"
 #include "land_boundary.h"
 #include "hoi4_kswi_jit.h"
@@ -226,6 +227,19 @@ void WriteSummaryReport(const char* dll_dir, const char* pe_summary) {
 
     fprintf(fp, "=== %s v%s Summary ===\n", HOI4_PERF_PRODUCT_NAME, HOI4_PERF_VERSION_STR);
 #ifdef HEAF_TICK_PLACEMENT
+    {
+        namespace b=heaf::balance;
+        namespace ui=heaf::gui_post;
+        const auto& a=b::totals;
+        fprintf(fp,"WorkerBalance: country=%llu heavy=%llu restored=%llu faults=%llu\n",
+            a.country.load(),a.heavy.load(),a.restores.load(),a.placementErrors.load());
+        fprintf(fp,"SupplyBatch: parallel=%llu helped=%llu hints=%llu checked=%llu faults=%llu\n",
+            a.batches.load(),a.rows.load(),a.hints.load(),a.hintChecks.load(),a.hintErrors.load());
+        fprintf(fp,"SupplyMatch: bound=%u trials=%llu verified=%llu checked=%llu saved=%llu faults=%llu\n",
+            unsigned(b::bound && b::caller),a.trials.load(),a.verified.load(),a.checks.load(),a.saved.load(),a.errors.load());
+        fprintf(fp,"GuiCleanup: bound=%u completed=%llu unsupported=%llu removed=%llu pending=%llu\n",
+            unsigned(ui::minimum!=0),ui::completed.load(),ui::malformed.load(),ui::removed.load(),ui::cleared.load());
+    }
     const auto& pl = heaf::placement::policy;
     fprintf(fp, "TickPlacement: eligible=%d moved=%u restored=%u faults=%u\n",
             int(pl.expected != 0), pl.moved.load(), pl.restored.load(), pl.faults.load());

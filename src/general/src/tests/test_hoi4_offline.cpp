@@ -686,8 +686,29 @@ bool RunPhysfsSpoolHandleApiUnitTest() {
     constexpr uint64_t kLen = sizeof(kPayload) - 1u;
 
     const bool ok_open_eof  = (spool.EofHandle(h) == 1);
+    // Neither a foreign file nor a closed handle may be routed to the only remaining save.
+    int64_t result = -9;
+    const auto rejected = [&](void* file) {
+        return !spool.TryWriteBytes(file, kPayload, 1u, result) &&
+               !spool.TryWriteObjects(file, kPayload, 1u, 1u, result) && result == -9;
+    };
+    const bool ok_single = rejected(&result) && spool.WriteObjects(h, kPayload, 0u, 1u) == 0;
+    const std::string second_name = rel_name + ".second";
+    std::wstring second_path;
+    const bool normalized = ckit::save::PhysfsAsyncSaveSpool::NormalizeUtf8SavePathW(
+        tmp_dir_utf8.c_str(), second_name.c_str(), second_path);
+    void* other = normalized ? spool.OpenSpoolHandle(tmp_dir_utf8.c_str(), second_name.c_str()) : nullptr;
+    const bool ok_multi = other && rejected(&result) &&
+        spool.WriteObjects(other, kPayload, 2u, 2u) == 2 && spool.TellHandle(other) == 4 &&
+        spool.WriteBytes(h, kPayload, 1u) == 1 && spool.TellHandle(h) == 1 &&
+        spool.TellHandle(other) == 4 && spool.SeekHandle(h, 0u) == 1;
+    const bool ok_retired = other && spool.CloseSpoolHandle(other) == 1 && rejected(other) &&
+        spool.WriteObjects(h, kPayload, 1u, 1u) == 1 && spool.TellHandle(h) == 1;
+    spool.FlushBarrier();
+    if (other) DeleteFileW(second_path.c_str());
     const bool ok_setbuf    = (spool.SetBufferHandle(h, 65536u) == 1) && (spool.SetBufferHandle(h, 0u) == 1);
-    const bool ok_write     = (spool.WriteBytes(h, kPayload, kLen) == static_cast<int64_t>(kLen));
+    const bool ok_write     = spool.SeekHandle(h, 0u) == 1 &&
+                              spool.WriteBytes(h, kPayload, kLen) == static_cast<int64_t>(kLen);
     const bool ok_end_eof   = (spool.EofHandle(h) == 1);
     const bool ok_seek_mid  = (spool.SeekHandle(h, 0u) == 1) && (spool.EofHandle(h) == 0);
     const bool ok_seek_end  = (spool.SeekHandle(h, kLen) == 1) && (spool.EofHandle(h) == 1);
@@ -697,7 +718,7 @@ bool RunPhysfsSpoolHandleApiUnitTest() {
     spool.FlushBarrier();
     DeleteFileW(target_path.c_str());
 
-    if (!ok_open_eof || !ok_setbuf || !ok_write || !ok_end_eof ||
+    if (!ok_single || !ok_multi || !ok_retired || !ok_open_eof || !ok_setbuf || !ok_write || !ok_end_eof ||
         !ok_seek_mid || !ok_seek_end || !ok_close || !ok_after_cls) {
         printf("[FAIL] PhysfsAsyncSaveSpool SetBufferHandle/EofHandle/IsActiveSpoolHandle invariant failed\n");
         return false;
@@ -722,7 +743,7 @@ static bool TestDelivery(const uint8_t* image,size_t length) {
     rows[0].key=3; rows[1].key=8; other[0].key=1;
     for (unsigned i=0;i<8;++i) rows[i].slot=128+i;
     Request input[]={{a,10,2,9,5,0},{b,4,2,2,1,0},{a,11,3,1,9,0},{a,20,4,3,1,0}};
-    if (!p->prepare(input,4) || p->selected!=3) return false;
+    if (!p->prepare(input,4) || p->selected!=3 || p->tables[0].prefix!=2) return false;
     auto original=+[](Byte* table,int* tag,int key,U64 x,U64 y,U64 z) {
         auto* t=read<Record*>(table+0x50);
         t->supply+=x; t->cost+=y; t->extra+=z; t->tag=*tag; t->key=key;
@@ -742,7 +763,34 @@ static bool TestDelivery(const uint8_t* image,size_t length) {
     if (!invalid()) return false;
     input[2].cost=3; input[3].key=5;
     if (!invalid()) return false; // duplicate across runs
-    printf("[PASS] Supply delivery: host, two runs, slot padding, residual, alias, capacity, overflow and duplicate guards\n");
+    // A duplicate above every existing key must still be rejected even
+    // when it is only exposed by sorting three runs.
+    init(a,rows,8,1); rows[0].key=-1;
+    Request tail[]={{a,20,1,5,9,0},{a,21,1,6,5,0},{a,22,1,7,3,0},{a,23,1,8,9,0}};
+    if (p->prepare(tail,4) || read<int>(a+0x5c)!=1) return false;
+    tail[3].key=12;
+    if (!p->prepare(tail,4) || p->tables[0].prefix!=0) return false;
+    p->deliver(tail,4,11,original);
+    const int appendKeys[]={-1,3,5,9,12};
+    const U64 values[]={0,22,21,20,23};
+    for (int i=0;i<5;++i) {
+        if (rows[i].key!=appendKeys[i] || rows[i].slot!=128u+i) return false;
+        if (i && (rows[i].supply!=values[i] || rows[i].tag!=11 || rows[i].owner!=a)) return false;
+    }
+    if (read<int>(a+0x5c)!=5 || read<I64>(a+0x40)!=6 || read<I64>(a+0x30)!=12000) return false;
+    init(a,rows,8,1); rows[0].key=INT_MAX;
+    if (!p->prepare(tail,4) || p->tables[0].prefix!=4) return false;
+    p->deliver(tail,4,11,original);
+    if (rows[0].key!=3 || rows[3].key!=12 || rows[4].key!=INT_MAX || rows[4].slot!=132) return false;
+    // Check live order even beyond the final possible key collision.
+    init(a,rows,8,4);
+    rows[0].key=1; rows[1].key=4; rows[2].key=8; rows[3].key=7;
+    if (p->prepare(tail+2,1)) return false;
+    rows[3].key=8;
+    if (p->prepare(tail+2,1)) return false;
+    rows[3].key=10; rows[1].key=0;
+    if (p->prepare(tail,4)) return false;
+    printf("[PASS] Supply delivery: sorted suffix, mixed merge, padding, residual, alias, capacity, overflow and duplicate guards\n");
     return true;
 }
 

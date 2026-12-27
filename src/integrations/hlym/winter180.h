@@ -6,14 +6,52 @@
 #include <cstring>
 #include <atomic>
 #include "hlym92.h"
+#include "world.hpp"
 
 // Postern player integration. This is a simulation-hour ledger, never a list of retained CArmy pointers.
 namespace winter180 {
 using A=uintptr_t; using U=uint32_t; using I=int64_t;
-struct Rule { U refill, duration, rest, reload, chance; };
-inline constexpr Rule rules[]={{7,24,30,30,40},{5,36,30,20,50},{3,48,30,10,60},
-                               {2,72,15,5,75},{1,240,5,1,90},{0,0,0,0,100}};
-struct Unit { A key; U org,until,lock,shot; bool queued,dead; U damageReady,deleteReady; };
+struct Rule { U refill, duration, rest, reload, initial, cap, idleGain, missGain; };
+inline constexpr Rule rules[]={
+ // recovery days, shield hours, rest days, reload days, hit chances/gains in points
+ {7,  8,30,30, 10, 40,10,10},
+ {5, 16,30,20, 15, 50,10,15},
+ {3, 24,30,10, 20, 60,15,20},
+ {2, 48,15, 5, 30, 70,20,30},
+ {1,240, 5, 1, 50, 90,40,40},
+ {0,  0, 0, 0,100,100, 0, 0}
+};
+struct Unit {
+ A key; U org,until,lock,shot; bool queued,dead;
+ uint8_t loadedChance,shotTier;
+ U damageReady,deleteReady;
+};
+// shot is when the single round becomes ready, NOT when it was fired.
+// Start the clock in the existing peacetime census; defer idle math until a shot.
+inline void primeShot(Unit& v,U level,U hour){
+ if(v.loadedChance&&v.shotTier==level)return;
+ v.loadedChance=uint8_t(rules[level].initial);
+ v.shotTier=uint8_t(level);
+ if(v.shot<hour||level==5)v.shot=hour;
+}
+inline U shotChance(const Unit& v,U hour){
+ const Rule& r=rules[v.shotTier];
+ if(!r.reload)return 100;
+ if(hour<v.shot)return 0;
+ const uint64_t cycles=(hour-v.shot)/(24*r.reload);
+ const uint64_t chance=v.loadedChance+cycles*r.idleGain;
+ return chance<r.cap?U(chance):r.cap;
+}
+inline bool fireShot(Unit& v,U hour,U roll){
+ const Rule& r=rules[v.shotTier];
+ const U chance=shotChance(v,hour);
+ if(!chance)return false;
+ const bool hit=roll<chance;
+ const U next=hit?r.initial:chance+r.missGain;
+ v.loadedChance=uint8_t(next<r.cap?next:r.cap);
+ v.shot=hour+24*r.reload;
+ return hit;
+}
 struct Report { U pulses,rows,locks,blocked,refills,fired,hits,empty,deleted,errors; };
 inline Report stats{};
 struct Protection { U transferReady,damage,deletion,transfer,mixed; };
@@ -61,7 +99,58 @@ inline U draw(U n){
  randomState=x;return (x-1)%n;
 }
 inline bool active(){return running&&tier<=5&&stamp&&now>=stamp&&now-stamp<=24&&!stats.errors;}
+// All access under Guard. The save owns the campaign window; the daily
+// pulse republishes current GER cores. No stored map or unit pointers.
+struct Theatre {
+ static constexpr U states=2048;
+ U end{},coreStamp[states]{},seen[states]{};
+ struct Contact { U state,tag,date; } contacts[4096]{};
+ void clear(){std::memset(this,0,sizeof(*this));}
+ void stop(){end=0;std::memset(coreStamp,0,sizeof(coreStamp));}
+ bool fresh(U t)const{return t&&now>=t&&now-t<=24;}
+ bool home(U sid)const{return sid&&sid<states&&now<end&&fresh(coreStamp[sid]);}
+ void record(U sid,U tag){
+  if(!sid||sid>=states||!tag)return;
+  seen[sid]=now;
+  U i=(sid*31u+tag*2654435761u)&4095;
+  for(U j=0;j<4096;++j,i=(i+1)&4095){
+   auto& row=contacts[i];
+   if(!fresh(row.date)||(row.state==sid&&row.tag==tag)){row={sid,tag,now};return;}
+  }
+ }
+ bool match(U sid,U tag)const{
+  if(!sid||sid>=states||!fresh(seen[sid]))return false;
+  if(!tag)return true;
+  U i=(sid*31u+tag*2654435761u)&4095;
+  for(U j=0;j<4096;++j,i=(i+1)&4095){
+   auto& row=contacts[i];if(!fresh(row.date))return false;
+   if(row.state==sid&&row.tag==tag)return true;
+  }
+  return false;
+ }
+};
+inline Theatre theatre{};
+inline U location(A u,bool domestic){
+ A pos=get<A>(u,0x1f0);if(!pos||(domestic&&get<U>(pos,0x188)!=ger))return 0;
+ A st=get<A>(pos,0xc0);return st?get<U>(st,0x58):0;
+}
+inline bool homeland(A u){return now<theatre.end&&theatre.home(location(u,true));}
+inline bool campaign(int op,U arg,U tag){
+ Guard guard;if(!active())return false;
+ if(op==181){
+  if(arg==0)theatre.stop();
+  else if(arg==1||arg==2){
+   if(arg==1||!theatre.end)theatre.end=now+720;
+   std::memset(theatre.coreStamp,0,sizeof(theatre.coreStamp));
+  }else return false;
+  return true;
+ }
+ if(!arg||arg>=Theatre::states)return false;
+ if(op==182&&now<theatre.end){theatre.coreStamp[arg]=now;return true;}
+ return op==183&&theatre.match(arg,tag);
+}
 inline void reset(U gen,U t){
+ theatre.clear();
  std::memset(table,0,sizeof table);stats={};protections={};epoch=gen;stamp=ger=0;tier=6;randomState=t|1u;
 }
 // Single-player simulation only; each selected victim is a distinct debit.
@@ -95,6 +184,7 @@ inline bool signal(int level){
  if(!installed||!running||!ger||stats.errors)return false;
  if(level==-1)return active();
  if(level<0||level>6)return false;
+ if(level==6)theatre.clear();
  tier=U(level);stamp=now;++stats.pulses;return active();
 }
 inline void restore(A u,Unit& v){
@@ -121,7 +211,7 @@ inline void census(A gs){
   A units=get<A>(c,0x290);U m=get<U>(c,0x29c);if(!units||m>16384)return;
   for(U j=0;j<m;++j){
    A u=get<A>(units,j*8);if(!army(u)||!ours(u))continue;
-   if(auto v=state(u))restore(u,*v);
+   if(auto v=state(u)){primeShot(*v,tier,now);restore(u,*v);}
   }
   return;
  }
@@ -166,7 +256,7 @@ inline void damage(A u,I& h,I& o,bool after){
  if(!protectedNow&&left&&right){
   for(A side:{left,right}){
    auto f=front(side);
-   if(f.n<=4096&&f.data&&f.contains(u)){protectedNow=shield(*v);break;}
+   if(f.n<=4096&&f.data&&f.contains(u)){protectedNow=homeland(u)||shield(*v);break;}
   }
  }
  if(protectedNow&&(h>0||o>0)){if(h>0)h=0;if(o>0)o=0;++stats.blocked;}
@@ -176,8 +266,9 @@ inline void volley(Front us,Front them){
   A u=us.at(i);if(!army(u)||!ours(u)||get<unsigned char>(u,0x24c))continue;
   Unit* v=state(u);if(!v||v->queued||v->dead||get<I>(u,0x420)<=0)continue;
   restore(u,*v);if(get<I>(u,0x428)<=0)continue;
-  shield(*v);
-  if(tier!=5&&now<v->shot)continue;
+  if(!homeland(u))shield(*v);
+  primeShot(*v,tier,now);
+  if(now<v->shot)continue;
   // Reservoir sampling over the still-live opposing line. No pending duplicate targets.
   A target=0;U n=0;
   for(U j=0;j<them.n;++j){
@@ -185,8 +276,8 @@ inline void volley(Front us,Front them){
    if(legal(p)&&get<U>(p,0x1d8)!=ger&&get<U>(p,0x1e0)!=ger&&draw(++n)==0)target=p;
   }
   if(!target){++stats.empty;continue;}
-  v->shot=now+rules[tier].reload*24;++stats.fired;
-  if(draw(100)>=rules[tier].chance)continue;
+  ++stats.fired;
+  if(!fireShot(*v,now,draw(100)))continue;
   auto enemy=state(target);if(!enemy)return;
   // Zero current combat values only. The original leave/settlement owns physical removal.
   enemy->dead=true;
@@ -201,10 +292,26 @@ inline bool pair(A a,A b){
 }
 using Side=A(__fastcall*)(A,A);
 inline Side original;
+// Capture both sides before any volley changes legal targets.
+inline void observe(Front us,Front them){
+ bool present=false;
+ for(U i=0;i<us.n;++i){
+  A u=us.at(i);if(army(u)&&ours(u)&&legal(u)){present=true;break;}
+ }
+ if(!present)return;
+ auto gs=reinterpret_cast<const uint8_t*>(hq126::world.load());
+ for(U i=0;i<them.n;++i){
+  A u=them.at(i);if(!legal(u))continue;
+  U tag=get<U>(u,0x1d8);if(tag==ger||get<U>(u,0x1e0)!=tag)continue;
+  U name=routes178::name(gs,tag);
+  theatre.record(location(u,false),name);
+ }
+}
 inline void engage(A a,A b){
  Guard guard;if(!active())return;
  Front x=front(a),y=front(b);
  if(x.n>4096||y.n>4096||(x.n&&!x.data)||(y.n&&!y.data)){++stats.errors;return;}
+ observe(x,y);observe(y,x);
  ++stats.rows;volley(x,y);volley(y,x);
 }
 __declspec(noinline)inline A __fastcall roundSide(A a,A b){

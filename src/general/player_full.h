@@ -1,9 +1,9 @@
 #pragma once
-// Player full-speed profile. Keep initial checks, sampled comparisons,
+// Player interactive profile. Disable the extra idle-only frame hold. Keep initial checks, sampled comparisons,
 // session invalidation and per-feature fallback active.
 struct PlayerFullSpeed {
-    static constexpr const char* label="player-full-210";
-    static constexpr unsigned renderGap=240, scorePeriod=512, templatePeriod=256,
+    static constexpr const char* label="player-balanced-212";
+    static constexpr unsigned renderGap=0, scorePeriod=512, templatePeriod=256,
         routePeriod=512, deliveryPeriod=2048, frontierPeriod=2048, speedPeriod=2048, radiusPeriod=512;
     static constexpr bool extendPresent=true, continuousRailAudit=true;
 };

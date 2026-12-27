@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "supply_balance.h"
 #include <intrin.h>
 
 #include "hoi4_lpt_sched.h"
@@ -390,6 +391,7 @@ void __fastcall DetourParForAiUpdate(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaAiUpdate(void* arg) {
+    heaf::balance::Nested suspend;
     const uint8_t* const ctx = kDirectCtx
         ? reinterpret_cast<const uint8_t*>(arg)
         : *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(arg) + 8);
@@ -431,6 +433,7 @@ void __fastcall DetourParForCtryHourly(
                 }
                 if (BeginLptDispatch(g_disp_ctry_hourly, n, reinterpret_cast<uintptr_t>(arr), keys)) {
                     DispatchGuard guard{ g_disp_ctry_hourly };
+                    heaf::balance::Countries countries(n);
                     g_orig_parfor_ctry_hourly(range, capture, mgr, dep, dbg);
                     return;
                 }
@@ -442,6 +445,7 @@ void __fastcall DetourParForCtryHourly(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaCtryHourly(void* arg) {
+    heaf::balance::Nested suspend;
     const uint8_t* const ctx = kDirectCtx
         ? reinterpret_cast<const uint8_t*>(arg)
         : *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(arg) + 8);
@@ -464,8 +468,10 @@ void __fastcall DetourLambdaCtryHourly(void* arg) {
         const uint32_t idx = g_disp_ctry_hourly.OriginalIndex(slot);
         void* const ctry   = data[idx];
         const uint64_t t0  = __rdtsc();
+        heaf::balance::Country country(from_tail);
         g_fn_ctry_hourly_body(ctry, flag);
-        RecordWorkerSlotCycles(g_disp_ctry_hourly, slot, __rdtsc() - t0, from_tail, spd_q8);
+        if(!country.preference.changed)
+            RecordWorkerSlotCycles(g_disp_ctry_hourly, slot, __rdtsc() - t0, from_tail, spd_q8);
     }
 }
 
@@ -506,6 +512,7 @@ void __fastcall DetourParForCtryDaily(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaCtryDaily(void* arg) {
+    heaf::balance::Nested suspend;
     const uint8_t* const ctx = kDirectCtx
         ? reinterpret_cast<const uint8_t*>(arg)
         : *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(arg) + 8);
@@ -570,6 +577,7 @@ void __fastcall DetourParForSupCtry(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaSupCtry(void* arg) {
+    heaf::balance::Nested suspend;
     const uint8_t* const ctx = kDirectCtx
         ? reinterpret_cast<const uint8_t*>(arg)
         : *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(arg) + 8);
@@ -627,6 +635,7 @@ void __fastcall DetourParForSupNonLocal(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaSupNonLocal(void* arg) {
+    heaf::balance::Nested suspend;
     RunLptFallbackWorker<kDirectCtx>(arg, g_disp_sup_nonlocal, g_orig_lambda_sup_nonlocal, g_fb_sup_nonlocal, true);
 }
 
@@ -667,6 +676,7 @@ void __fastcall DetourParForCtryDaily2(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaCtryDaily2(void* arg) {
+    heaf::balance::Nested suspend;
     RunLptFallbackWorker<kDirectCtx>(arg, g_disp_ctry_daily2, g_orig_lambda_ctry_daily2, g_fb_ctry_daily2, false);
 }
 
@@ -698,6 +708,7 @@ void __fastcall DetourParForActiveCtry(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaActiveCtry(void* arg) {
+    heaf::balance::Nested suspend;
     RunLptFallbackWorker<kDirectCtx>(arg, g_disp_active_ctry, g_orig_lambda_active_ctry, g_fb_active_ctry, false);
 }
 
@@ -726,6 +737,7 @@ void __fastcall DetourParForTradeP2(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaTradeP2(void* arg) {
+    heaf::balance::Nested suspend;
     RunLptFallbackWorker<kDirectCtx>(arg, g_disp_trade_p2, g_orig_lambda_trade_p2, g_fb_trade_p2, false);
 }
 
@@ -762,6 +774,7 @@ void __fastcall DetourParForTradeP1(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaTradeP1(void* arg) {
+    heaf::balance::Nested suspend;
     const uint8_t* const ctx = kDirectCtx
         ? reinterpret_cast<const uint8_t*>(arg)
         : *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(arg) + 8);
@@ -817,6 +830,7 @@ void __fastcall DetourParForSupScore(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaSupScore(void* arg) {
+    heaf::balance::Nested suspend;
     RunLptFallbackWorker<kDirectCtx>(arg, g_disp_sup_score, g_orig_lambda_sup_score, g_fb_sup_score, true);
 }
 
@@ -847,6 +861,7 @@ void __fastcall DetourParForSupRail(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaSupRail(void* arg) {
+    heaf::balance::Nested suspend;
     RunLptFallbackWorker<kDirectCtx>(arg, g_disp_sup_rail, g_orig_lambda_sup_rail, g_fb_sup_rail, true);
 }
 
@@ -893,6 +908,7 @@ void __fastcall DetourParForAiUpdateV3(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaAiUpdateV3(void* arg) {
+    heaf::balance::Nested suspend;
     const uint8_t* const ctx = kDirectCtx
         ? reinterpret_cast<const uint8_t*>(arg)
         : *reinterpret_cast<const uint8_t* const*>(reinterpret_cast<const uint8_t*>(arg) + 8);
@@ -949,6 +965,7 @@ void __fastcall DetourParForSupConsumer(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaSupConsumer(void* arg) {
+    heaf::balance::Nested suspend;
     RunLptFallbackWorker<kDirectCtx>(arg, g_disp_sup_consumer, g_orig_lambda_sup_consumer, g_fb_sup_consumer, true);
 }
 
@@ -979,6 +996,7 @@ void __fastcall DetourParForSupProv(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaSupProv(void* arg) {
+    heaf::balance::Nested suspend;
     RunLptFallbackWorker<kDirectCtx>(arg, g_disp_sup_prov, g_orig_lambda_sup_prov, g_fb_sup_prov, true);
 }
 
@@ -1011,6 +1029,7 @@ void __fastcall DetourParForSupHub(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaSupHub(void* arg) {
+    heaf::balance::Nested suspend;
     RunLptFallbackWorker<kDirectCtx>(arg, g_disp_sup_hub, g_orig_lambda_sup_hub, g_fb_sup_hub, true);
 }
 
@@ -1049,6 +1068,7 @@ void __fastcall DetourParForSupCtry2(
 
 template <bool kDirectCtx>
 void __fastcall DetourLambdaSupCtry2(void* arg) {
+    heaf::balance::Nested suspend;
     RunLptFallbackWorker<kDirectCtx>(arg, g_disp_sup_ctry2, g_orig_lambda_sup_ctry2, g_fb_sup_ctry2, true);
 }
 

@@ -61,17 +61,30 @@ inline I charge(I base,I discount,I share) noexcept {
     return I(Wide(base)+Wide(product(diff,share)));
 }
 #ifdef HEAF_COMPACT_RADIUS
-// For the private search only. Cost is lexicographic: nonnegative remaining
-// then sign-biased stride. Ties compare province then predecessor. Depth is
-// payload, not a tie-break. Never reinterpret an engine heap as a Compact.
+// Private queue only. Standalone operations use the full four-field order.
+// Within expand(), all accepted strides fit int32 and consecutive depths
+// differ by the same growth (two int32 values cannot differ by a wrapped
+// int64 increment). Thus 256 + depth * sign(growth) exactly orders stride,
+// including zero growth. A second enqueue for one province strictly improves
+// remaining, so the predecessor can never break a tie in this queue.
 struct Compact {
     Wide cost;
-    Key ids,level;
-    bool beats(Compact b) const noexcept {
-        return (cost>b.cost) | ((cost==b.cost) & (ids>b.ids));
+    Key data,level;
+    template<bool ranked> static Compact pack(Candidate v,int direction) noexcept {
+        const Wide high=Wide(v.remaining)<<32;
+        if constexpr(ranked){
+            const Key rank=Key(256+int(v.depth)*direction);
+            return {high|(Wide(rank)<<16)|Key(v.province),Key(v.stride),(Key(v.from)<<16)|Key(v.depth)};
+        }
+        else return {high|(Key(v.stride)^0x80000000u),(Key(v.province)<<16)|Key(v.from),Key(v.depth)};
     }
-    Candidate unpack() const noexcept {
-        return {I(cost>>32),int(ids>>16),int(ids&65535),I(int32_t(Key(cost)^0x80000000u)),level};
+    template<bool ranked> bool beats(Compact b) const noexcept {
+        if constexpr(ranked)return cost>b.cost;
+        else return (cost>b.cost) | ((cost==b.cost) & (data>b.data));
+    }
+    template<bool ranked> Candidate unpack() const noexcept {
+        if constexpr(ranked)return {I(cost>>32),int(cost&65535),int(level>>16),I(int32_t(data)),level&65535u};
+        else return {I(cost>>32),int(data>>16),int(data&65535),I(int32_t(Key(cost)^0x80000000u)),level};
     }
 };
 static_assert(sizeof(Compact)==16);
@@ -104,38 +117,44 @@ struct Search {
         edits[changes++]={B(at),level};
         return true;
     }
+    bool offer(Candidate value) noexcept {return push<false>(value,0);}
+    Candidate take() noexcept {return pop<false>();}
+private:
 #ifdef HEAF_COMPACT_RADIUS
-    bool offer(Candidate value) noexcept {
+    template<bool ranked> bool push(Candidate value,int direction) noexcept {
         if(size==4096 || Wide(value.remaining)>UINT32_MAX || value.stride<INT32_MIN || value.stride>INT32_MAX)return false;
         // Map::valid bounds both ids to 0..65535, expand bounds depth to
         // 255 before enqueue. Unrepresentable costs abort before publication.
-        Compact v{(Wide(value.remaining)<<32)|(Key(value.stride)^0x80000000u),
-            (Key(value.province)<<16)|Key(value.from),Key(value.depth)};
+        const Compact v=Compact::pack<ranked>(value,direction);
         int k=size++;
-        while(k && !pending[(k-1)/2].beats(v)){
+        while(k && !pending[(k-1)/2].beats<ranked>(v)){
             pending[k]=pending[(k-1)/2];k=(k-1)/2;
         }
         pending[k]=v;return true;
     }
-    Candidate take() noexcept {
-        const Candidate best=pending[0].unpack();
+    template<bool ranked> Candidate pop() noexcept {
+        const Candidate best=pending[0].unpack<ranked>();
         const Compact v=pending[--size];
+        // A missing right child occupies the vacated slot. Valid ranks
+        // are 1..511, so even an initial remaining of zero beats this key.
+        if constexpr(ranked)pending[size].cost=0;
         int i=0;
         // Sink the hole to a leaf first and move back only on strict
         // overshoot. This reproduces repair's right-child tie preference.
         while(2*i+1<size){
             int k=2*i+1;
-            if(k+1<size) k+=int(!pending[k].beats(pending[k+1]));
+            if constexpr(ranked) k+=int(pending[k].cost<pending[k+1].cost);
+            else if(k+1<size) k+=int(!pending[k].beats<false>(pending[k+1]));
             pending[i]=pending[k];i=k;
         }
-        while(i && v.beats(pending[(i-1)/2])){
+        while(i && v.beats<ranked>(pending[(i-1)/2])){
             pending[i]=pending[(i-1)/2];i=(i-1)/2;
         }
         pending[i]=v;
         return best;
     }
 #else
-    bool offer(Candidate v) noexcept {
+    template<bool> bool push(Candidate v,int) noexcept {
         if(size==4096)return false;
         int k=size++;
         while(k && !pending[(k-1)/2].beats(v)){
@@ -143,18 +162,20 @@ struct Search {
         }
         pending[k]=v;return true;
     }
-    Candidate take() noexcept {
+    template<bool> Candidate pop() noexcept {
         Candidate best=pending[0];
         if(--size){pending[0]=pending[size];repair(pending,size);}
         return best;
     }
 #endif
+public:
     template<class Graph> bool expand(Graph& g,int start,I initial,I stride,I growth) noexcept {
         if(!g.valid(start) || !g.permit(start))return false;
-        if(!offer({initial,start,start,stride,1}))return false;
+        const int direction=(growth>0)-(growth<0);
+        if(!push<true>({initial,start,start,stride,1},direction))return false;
         const Key closed=generation,open=generation+1,blocked=generation+2;
         while(size){
-            Candidate v=take();
+            Candidate v=pop<true>();
             int id=v.province;
             if(status[id]==closed)continue;
             if(n==8192 || !g.gather(id,*this) || v.depth>254 || v.depth>Wide(levels+1))return false;
@@ -179,7 +200,7 @@ struct Search {
                 I value=I(Wide(v.remaining)-Wide(prices[e.surcharge]));
                 if(s==open && peak[e.to]>=value)continue;
                 s=open;peak[e.to]=value;
-                if(value>0 && !offer({value,e.to,id,I(Wide(v.stride)+Wide(growth)),v.depth+1}))return false;
+                if(value>0 && !push<true>({value,e.to,id,I(Wide(v.stride)+Wide(growth)),v.depth+1},direction))return false;
             }
         }
         return n>0;

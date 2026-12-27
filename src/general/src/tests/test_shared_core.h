@@ -1,5 +1,7 @@
 ﻿#pragma once
 #include "heaf_memo.h"
+#include "tick_speed.h"
+#include "gui_post.h"
 #include "land_work.h"
 #include "modifier_limits.h"
 #include "supply_radius_game.h"
@@ -55,6 +57,27 @@ inline bool supply(uintptr_t image){
     s->generation=UINT32_MAX-3;s->clear(2);
     REQUIRE_HEAF(s->expand(g,0,500000,100000,10000) && s->n==4);
     REQUIRE_HEAF(!s->expand(g,4,1,1,0));
+    // Same remaining at depths two and three. Only a growing stride
+    // promotes province 1 above 3; at zero growth the larger id wins.
+    struct Fork : Graph {
+        Neighbors links(int id) const {
+            if(id==0)return {3,{2,3,4}};
+            if(id==2)return {1,{1}};
+            return {};
+        }
+    } fork;
+    for(int step:{-10000,0,10000}){
+        fork.extra=100000+step;
+        s->clear(1);
+        REQUIRE_HEAF(s->expand(fork,0,500000,100000,step) && s->n==4);
+        REQUIRE_HEAF(s->output[2].value==300000-step && s->output[3].value==300000-step);
+        REQUIRE_HEAF(s->output[2].id==(step>0?1:3) && s->output[3].id==(step>0?3:1));
+        REQUIRE_HEAF(s->output[step>0?2:3].parent==2);
+    }
+    // Standalone callers can enqueue equal offers with different parents.
+    s->clear(1);
+    REQUIRE_HEAF(s->offer({5,1,2,7,10}) && s->offer({5,1,3,7,9}));
+    REQUIRE_HEAF(s->take().from==3 && s->take().from==2);
     REQUIRE_HEAF(charge(-12,30000,70000)==-12 && charge(123456,60000,40000)==103703);
     Output data[6]{};
     data[2].id=0x10002;data[4].id=0x10002;
@@ -149,6 +172,17 @@ inline bool scopes(){
 }
 inline bool run(const uint8_t* image,size_t n){
     REQUIRE_HEAF(n==0x38b5000);
+    REQUIRE_HEAF(heaf::balance::bodies(uintptr_t(image)));
+    REQUIRE_HEAF(heaf::checkBody(uintptr_t(image),0x12b8650,104,0x9e65c617));
+    REQUIRE_HEAF(heaf::gui_post::supported(uintptr_t(image),0x22c6980,0x22a9430));
+    REQUIRE_HEAF(!heaf::gui_post::supported(uintptr_t(image),0x22c6980,0x22a9431));
+    if constexpr(heaf::tick_speed::enabled) {
+        for (int level=-1;level<=4;++level) {
+            REQUIRE_HEAF(heaf::tick_speed::allowVisualSkip(level,false)==(level==4));
+            REQUIRE_HEAF(heaf::tick_speed::allowVisualSkip(level,true)==(level==4));
+        }
+        REQUIRE_HEAF(heaf::Policy::renderGap==0);
+    }
     if(!supply(uintptr_t(image)) || !orders(uintptr_t(image)) || !scopes())return false;
     printf("[PASS] Shared core %s: 5 radius contracts, ordered rows/motors, heap ties, path witnesses, memo isolation, modifier limits and 770 ticks\n",heaf::Policy::label);
     return true;

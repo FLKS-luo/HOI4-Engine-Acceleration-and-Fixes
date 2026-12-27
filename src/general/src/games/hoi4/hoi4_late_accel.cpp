@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "supply_balance.h"
 #include <intrin.h>
 #include <emmintrin.h>
 
@@ -15,6 +16,7 @@
 #include "script_var_fast.h"
 #include "exact_fixed_math.h"
 #include "gui_null_shield.h"
+#include "gui_post.h"
 #include "rwlock_cached_ptr.h"
 
 #include <algorithm>
@@ -625,7 +627,11 @@ constexpr ckit::gui::GuiCleanupLayout kHoi4GuiLayout{
 };
 
 void __fastcall DetourCleanupDeletedGuiObjects(uint8_t* gui) {
-    ckit::gui::CleanupDeletedGuiObjectsSafe(gui, kHoi4GuiLayout, g_fn_cgui_post_cleanup, g_cgui_null_rescued);
+    ckit::gui::CleanupDeletedGuiObjectsSafe(gui, kHoi4GuiLayout, [](void* sub){
+        if(heaf::gui_post::minimum)heaf::gui_post::repair(sub);
+        g_fn_cgui_post_cleanup(sub);
+        if(heaf::gui_post::minimum)++heaf::gui_post::completed;
+    }, g_cgui_null_rescued);
 }
 
 void* __fastcall DetourOrderGetRootGroup(uint8_t* order) noexcept {
@@ -2356,6 +2362,7 @@ uint8_t __fastcall DetourLandAStar(void* pathfinder, void* out_path, const uint8
         return g_orig_land_astar(pathfinder, out_path, query);
     }
 
+    if(auto* country=heaf::balance::tail)country->search();
     const uint32_t gen = tls.NextGen();
     uint32_t* const closed_gen = tls.closed_gen.data();
     uint32_t* const node_gen   = tls.node_gen.data();
@@ -5376,8 +5383,10 @@ bool InitLateAccel(uintptr_t host_base, const LateAccelContext& ctx) {
 
     if (s.rva_cgui_cleanup && s.near_cgui_cleanup >= 5u && s.rva_cgui_post_cleanup) {
         g_fn_cgui_post_cleanup = reinterpret_cast<FnCGuiPostCleanup>(host_base + s.rva_cgui_post_cleanup);
-        hook_late("HOI4_CGuiCleanupDeleted", s.rva_cgui_cleanup, s.near_cgui_cleanup,
-                  reinterpret_cast<void*>(&DetourCleanupDeletedGuiObjects), nullptr);
+        if(hook_late("HOI4_CGuiCleanupDeleted", s.rva_cgui_cleanup, s.near_cgui_cleanup,
+                  reinterpret_cast<void*>(&DetourCleanupDeletedGuiObjects), nullptr) &&
+           heaf::gui_post::supported(host_base,s.rva_cgui_cleanup,s.rva_cgui_post_cleanup))
+            heaf::gui_post::enable();
     }
 
     if (s.rva_order_get_root && s.near_order_get_root >= 5u &&

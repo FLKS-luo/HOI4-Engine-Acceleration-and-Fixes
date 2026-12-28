@@ -6,6 +6,9 @@
 #include "modifier_limits.h"
 #include "supply_radius_game.h"
 #include <vector>
+#ifdef HEAF_TICK_PLACEMENT
+#include "runtime_placement.h"
+#endif
 namespace core_test {
 #define REQUIRE_HEAF(x) do {if(!(x)){printf("[FAIL] shared core line %d: %s\n",__LINE__,#x);return false;}}while(0)
 struct Graph {
@@ -29,6 +32,72 @@ struct Graph {
         return {};
     }
 };
+#ifdef HEAF_SUPPLY_PREP
+inline bool preparation(){
+    namespace prep=heaf::supply_prep;
+    struct Mutable : Graph {
+        bool denied=true;
+        int alternate=2;
+        int toll=0;
+        bool permit(int id) const {return id!=4 || !denied;}
+        bool factor(int,I& x) const {x=toll;return true;}
+        Neighbors links(int id) const {
+            auto r=Graph::links(id);
+            if(id==0)r.target[1]=alternate;
+            return r;
+        }
+    } map;
+    auto snapshot=std::make_unique<prep::Snapshot>();
+    auto serial=std::make_unique<heaf::radius::Search>();
+    auto live=std::make_unique<heaf::radius::Search>();
+    auto plan=std::make_unique<prep::Proposal>();
+    const prep::Input input{0,500000,100000,10000,map.discount,map.extra};
+    snapshot->reset();
+    prep::Capture<Mutable> capture{map,*snapshot,map.discount,map.extra};
+    serial->clear(1);
+    REQUIRE_HEAF(serial->expand(capture,0,input.initial,input.step,input.growth));
+    plan->compute(*live,*snapshot,input);
+    REQUIRE_HEAF(plan->ready);
+    auto valid=[&](int room=1){live->clear(room);return plan->validate(map,*live,*snapshot);};
+    REQUIRE_HEAF(valid() && live->n==serial->n && live->changes==serial->changes);
+    REQUIRE_HEAF(!std::memcmp(live->output,serial->output,serial->n*sizeof(heaf::radius::Output)));
+    REQUIRE_HEAF(!std::memcmp(live->edits,serial->edits,serial->changes*sizeof(heaf::radius::Change)));
+    REQUIRE_HEAF(!valid(0));
+    map.denied=false; REQUIRE_HEAF(!valid()); map.denied=true;
+    map.alternate=3; REQUIRE_HEAF(!valid()); map.alternate=2;
+    map.toll=1; REQUIRE_HEAF(!valid()); map.toll=0;
+    REQUIRE_HEAF(valid());
+    snapshot->reset();
+    plan->ready=false;
+    plan->compute(*live,*snapshot,input);
+    REQUIRE_HEAF(!plan->ready);
+    printf("[PASS] Supply preparation: ordered replay, capacity, permissions, edges, factors and stale snapshot\n");
+    return true;
+}
+#endif
+#ifdef HEAF_TICK_PLACEMENT
+inline bool runtimeSites(const uint8_t* image,size_t size){
+    namespace rp=heaf::runtime_placement;
+    auto matches=[&](uintptr_t offset,const auto& pat){
+        return offset+sizeof(pat)-1<=size && !std::memcmp(image+offset,pat,sizeof(pat)-1);
+    };
+    REQUIRE_HEAF(rp::commandSites(matches) && rp::restoreSites(matches));
+    const auto nt=heaf::read<uint32_t>(image,0x3c);
+    REQUIRE_HEAF(nt+56<=size && rp::restoreSlot+8<=size);
+    const auto base=heaf::read<uint64_t>(image,nt+48);
+    REQUIRE_HEAF(heaf::read<uint64_t>(image,rp::restoreSlot)==base+rp::restoreEntry);
+    REQUIRE_HEAF(image[rp::resume-5]==0xe8 &&
+                 rp::resume+heaf::read<int32_t>(image,rp::resume-4)==rp::commandEntry);
+    REQUIRE_HEAF(!rp::commandSites([&](uintptr_t at,const auto& pat){
+        return at!=rp::caller && matches(at,pat);
+    }));
+    REQUIRE_HEAF(!rp::restoreSites([&](uintptr_t at,const auto& pat){
+        return at!=rp::restoreEntry && matches(at,pat);
+    }));
+    printf("[PASS] Player placement: command caller and target, first device restore, rejection on drift\n");
+    return true;
+}
+#endif
 inline bool supply(uintptr_t image){
     using namespace heaf::radius;
     REQUIRE_HEAF(compatible(image));
@@ -172,6 +241,12 @@ inline bool scopes(){
 }
 inline bool run(const uint8_t* image,size_t n){
     REQUIRE_HEAF(n==0x38b5000);
+#ifdef HEAF_TICK_PLACEMENT
+    if(!runtimeSites(image,n))return false;
+#endif
+#ifdef HEAF_SUPPLY_PREP
+    if(!preparation())return false;
+#endif
     REQUIRE_HEAF(heaf::balance::bodies(uintptr_t(image)));
     REQUIRE_HEAF(heaf::checkBody(uintptr_t(image),0x12b8650,104,0x9e65c617));
     REQUIRE_HEAF(heaf::gui_post::supported(uintptr_t(image),0x22c6980,0x22a9430));

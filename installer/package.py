@@ -24,9 +24,9 @@ def package(frozen=None):
     general=ROOT/'src/general'
     core=frozen/'hoi4_perf_accel.dll' if frozen else general/'src/build/hoi4_perf_accel.dll'
     data=core.read_bytes()
-    required=[b'player-balanced-212',b'TickPlacement:',b'TickSpeed:',b'HOI4 Engine Acceleration & Fixes',b'1.0.3\x00',b'Winter180_Front',b'Optional_LandPool',b'HQ184_ResidualPlacement',b'HQ126Damage',b'HQ126Units',b'WinterDelete',b'[HEAF] Optional adapter bound']
+    required=[b'player-balanced-215',b'CommandPlacement:',b'DevicePlacement:',b'SupplyPrep:',b'TickPlacement:',b'TickSpeed:',b'HOI4 Engine Acceleration & Fixes',b'1.0.3\x00',b'Winter180_Front',b'Optional_LandPool',b'HQ184_ResidualPlacement',b'HQ126Damage',b'HQ126Units',b'WinterDelete',b'[HEAF] Optional adapter bound']
     forbidden=[b'-private',b'hlym_hq',b'HLYM_SUPPLY_TRACE',b'HLYM-Perf-HQ198',b'HLYM-Research-Private']
-    forbidden.extend([b'PlaceRow:',b'CutTiming:',b'StageTiming:'])
+    forbidden.extend([b'PlaceRow:',b'CutTiming:',b'StageTiming:',b'study-HQ',b'Pipe279:',b'Boot283:',b'Study275:',b'Gap288:',b'Gap289:'])
     if not all(x in data for x in required) or any(x in data for x in forbidden):raise ValueError('unexpected core identity')
     revision=int((ROOT/'installer/revision.txt').read_text('ascii'))
     out=ROOT/f'dist/integrated-rc200i-r{revision}'

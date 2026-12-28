@@ -1,15 +1,19 @@
 ﻿# HOI4 引擎加速与综合修复
-**HOI4 Engine Acceleration & Fixes · v1.0.3 r213**　·　[English](#english)　·　[下载 / Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases)
+**HOI4 Engine Acceleration & Fixes · v1.0.3 r215**　·　[English](#english)　·　[下载 / Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases)
 
 面向《钢铁雄心 IV》的独立引擎插件。重点减少开局加载、战时补给与寻路、每日结算和存档时的重复计算。原版可直接使用，不要求安装任何其他模组。
 
 **适用范围：** Windows x64 · HOI4 1.20.2.1.0f3f（cd8b）· 本版以单人非铁人模式为测试范围。实际改善取决于处理器、战局和模组组合。
 
-## HEAF v1.0.3 · r213
+## HEAF v1.0.3 · r215
 
-**[下载 Windows x64 玩家安装包](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases/download/v1.0.3-r213/HEAF-v1.0.3-r213-Windows-x64.zip)**
+**战时流畅性、列车炮寻路与贸易地图修复** · 核心标识：`player-balanced-215`
 
-r213 修复了部分电脑上旧安装器提示“暂时无法获取新版”的问题。游戏核心和加载器与 r212 完全相同，插件摘要显示 player-balanced-212 是正常的。
+- **战时补给**：在同一批大型补给任务内，空闲线程可提前准备后续查询。使用前按当前地图、通行权限和费用复核，数据有变化或结果未就绪时照常计算。
+- **小时结算**：在符合条件的混合架构 CPU 上，让两次结算之间的部分命令计算临时使用性能核，进入下一次模拟前恢复原设置，减少战时长停顿。
+- **首次进局**：首次恢复画面对象时也可临时使用性能核，完成后恢复。两项新调度只在已验证的游戏入口与处理器布局匹配时开启，不改变整局的核心分配。
+- **列车炮**：修复分配给集团军后可能因寻路队列错误而停在原地的问题。
+- **贸易地图**：资源列表为空、缺项或资源编号越界时，避免读取无效数据。
 
 请完整解压新包，关闭游戏和启动器，按需选择一项：
 
@@ -17,18 +21,16 @@ r213 修复了部分电脑上旧安装器提示“暂时无法获取新版”的
 - **已安装旧版，只想更新**：运行新包的「更新.bat」。如果旧版在线检查失败，不必先卸载。
 - **要继续自动更新**：运行新包的「自动安装并授权以后自动更新.bat」，按提示输入 YES（若出现）和 AUTO。即使以前授权过，也请用新包重新授权一次，以替换旧的后台更新器。
 
-### 本次游戏优化（对比 r210）
+### 延续自 r212 的优化
 
 - **五速操作**：取消前台额外的 240 毫秒合帧等待。无法确认当前是五速时，不沿用上一次的高速状态跳过前台刷新。
 - **战时补给**：减少重复查询和整理，独立的大批补给表可并行写入。复用查找位置时仍读取当前数值，校验异常会退出快速路径。
 - **混合核调度**：符合条件时，让拖到最后的国家任务和高负载补给任务临时优先使用性能核，任务结束后恢复。
 - **存档与读档**：减少连续存档时的缓冲区扩容，补上界面清理时对无效对象地址的保护。间歇性闪退仍在观察。
 
-i9-14900HX、同一 1941 年存档、前台五速推进 30 天：r210 为 179 秒，r212 为 173 秒。两版各测一局，结果随硬件、战况和模组而变。
-
 ## 安装
 
-1. 从 QQ 群或 Releases 下载并完整解压 **HEAF-v1.0.3-r213-Windows-x64.zip**。已从工坊下载？在 Paradox 启动器中找到组件，点击「在文件夹中显示」即可。
+1. 完整解压 Windows x64 玩家包。已从工坊下载？在 Paradox 启动器中找到组件，点击「在文件夹中显示」即可。
 2. 保留文件夹，关闭游戏和启动器。
 3. **只选一个**：双击 `自动安装.bat`，或双击 `自动安装并授权以后自动更新.bat`。
 4. 安装器会查找 Steam 游戏库。找不到或有多份时，粘贴包含 hoi4.exe 的文件夹路径。核对游戏目录和冲突提示，输入 `YES` 确认安装。选择自动更新的玩家，再按提示输入 `AUTO` 授权。
@@ -74,13 +76,13 @@ i9-14900HX、同一 1941 年存档、前台五速推进 30 天：r210 为 179 �
 
 ## English
 
-**HOI4 Engine Acceleration & Fixes v1.0.3 r213** is a standalone performance plugin for Hearts of Iron IV. It works with the base game and does not require another mod. The release targets Windows x64 and HOI4 1.20.2.1.0f3f (cd8b). Testing focuses on non-Ironman single-player games. Gains vary with hardware, campaigns and mods.
+**HOI4 Engine Acceleration & Fixes v1.0.3 r215** is a standalone performance plugin for Hearts of Iron IV. It works with the base game and does not require another mod. The release targets Windows x64 and HOI4 1.20.2.1.0f3f (cd8b). Testing focuses on non-Ironman single-player games. Gains vary with hardware, campaigns and mods.
 
 ### Install
 
-When a stable release is available, download the Windows package below. Pushing source code or saving a release draft does not trigger updates.
+Stable packages are available on [Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases). Pushing source code or saving a release draft does not trigger updates.
 
-1. Download **HEAF-v1.0.3-r213-Windows-x64.zip** from [Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases) and extract the entire archive. For Workshop installs, select **Show in folder** in the Paradox Launcher.
+1. Extract the entire Windows x64 package. For Workshop installs, select **Show in folder** in the Paradox Launcher.
 2. Keep that folder open. Close the game and launcher.
 3. Double-click **one** file: `自动安装.bat` for a standard install, or `自动安装并授权以后自动更新.bat` to opt into daily updates.
 4. Check the game path and any conflict warnings. Enter `YES` to install. Enter `AUTO` at the separate prompt only if you want automatic updates.
@@ -89,13 +91,19 @@ When a stable release is available, download the Windows package below. Pushing 
 
 Already using another accelerator? Run `检查冲突.bat` first. Confirming installation backs up and replaces the listed conflicting files. Other plugins that depend on the original `version.dll`, including HOI4-MT, may stop working. Cancel to keep them unchanged.
 
-### Changes in v1.0.3 · r213
+### Changes in v1.0.3 · r215
 
-**[Download the Windows x64 installer ZIP](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases/download/v1.0.3-r213/HEAF-v1.0.3-r213-Windows-x64.zip)**. This release fixes an HTTPS compatibility issue in the installer. The two game DLLs are unchanged from r212.
+Core `player-balanced-215` adds five changes:
+
+- A helper can prepare follow-up supply queries within a heavy batch. The requesting thread checks the current map, permissions and costs before using a result. Missing or stale results fall back to normal calculation.
+- On supported hybrid CPUs, selected command processing between simulation ticks can temporarily use performance cores. The previous affinity is restored before the next simulation step.
+- The first graphics device restoration can also use performance cores temporarily. Both new scheduling paths require a matching game build, entry points and CPU layout.
+- Railway guns no longer get stuck because of a pathfinding queue error after army assignment.
+- Trade map resource lookups guard against missing entries and out-of-range resource IDs.
 
 Extract the new ZIP and close the game and launcher. For a fresh install run 自动安装.bat. To upgrade an existing installation run 更新.bat from the **new** folder. To replace an older scheduled updater, run 自动安装并授权以后自动更新.bat and confirm AUTO again.
 
-This revision removes the extra foreground frame hold at speed five, optimizes supply lookups and large deliveries, and temporarily favors performance cores for eligible long-running tasks. It also improves buffer sizing for consecutive saves and guards against invalid GUI references during cleanup. Tested in single-player, non-Ironman games.
+Since r212, HEAF removes the extra foreground frame hold at speed five, optimizes supply lookups and large deliveries, and temporarily favors performance cores for eligible long-running tasks. It also improves buffer sizing for consecutive saves and guards against invalid GUI references during cleanup. Tested in single-player, non-Ironman games.
 
 ### Features
 

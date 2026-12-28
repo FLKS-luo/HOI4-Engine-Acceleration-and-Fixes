@@ -1,6 +1,9 @@
 ﻿#pragma once
 #include "supply_balance.h"
 #include "supply_radius.h"
+#ifdef HEAF_SUPPLY_PREP
+#include "supply_prep.h"
+#endif
 #include "hook_util.h"
 
 namespace heaf::radius {
@@ -75,7 +78,7 @@ struct Request {
     P sys,params;
     int origin;
     P hub,dest,context,policy;
-    bool stage(Search& s,bool special) const noexcept {
+    bool stage(Search& s,bool special,bool cooperate) const noexcept {
         if(!sys || !params || !hub || !dest || !context || !policy || read<P>(context)!=sys ||
             read<P>(context,16)!=dest || !read<P>(context,8) || read<int>(dest,44) || read<int>(dest,72))return false;
         P gs=*engine<P*>(0x33ee030);
@@ -101,6 +104,12 @@ struct Request {
         I bias{};
         engine<I*(__fastcall*)(I*,I)>(0x1583420)(&bias,-100000);
         s.clear(room);
+#ifdef HEAF_SUPPLY_PREP
+        if(cooperate && supply_prep::current){
+            supply_prep::Input k{origin,I(read<Wide>(params)+Wide(bias)),read<I>(params,8),read<I>(params,16),g.discount,g.extra};
+            return supply_prep::current->solve(g,s,k,room);
+        }
+#endif
         return s.expand(g,origin,I(read<Wide>(params)+Wide(bias)),read<I>(params,8),read<I>(params,16));
     }
     bool matches(const Search& s) const noexcept {
@@ -138,8 +147,8 @@ struct Request {
 };
 inline thread_local std::unique_ptr<Search> work;
 inline thread_local bool running{};
-inline bool prepare(const Request& job,bool special) noexcept {
-    __try {return job.stage(*work,special);}
+inline bool prepare(const Request& job,bool special,bool cooperate) noexcept {
+    __try {return job.stage(*work,special,cooperate);}
     __except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 template<int K> void __fastcall dispatch(P sys,P params,int id,P hub,P dest,P context,P policy){
@@ -150,9 +159,13 @@ template<int K> void __fastcall dispatch(P sys,P params,int id,P hub,P dest,P co
     Request job{sys,params,id,hub,dest,context,policy};
     Wide sequence=++l.calls;
     if(!work)work.reset(new(std::nothrow) Search);
-    if(!work || !prepare(job,K==0) || l.errors.load()){++l.declines;return native();}
+    if(!work || !prepare(job,K==0,K==4) || l.errors.load()){++l.declines;return native();}
     bool ok;
-    if(l.tests.load()<32 || l.rows.load()<4096 || sequence%Policy::radiusPeriod==0){
+    bool checkPlan=false;
+#ifdef HEAF_SUPPLY_PREP
+    if constexpr(K==4)checkPlan=supply_prep::current && supply_prep::current->auditNative();
+#endif
+    if(checkPlan || l.tests.load()<32 || l.rows.load()<4096 || sequence%Policy::radiusPeriod==0){
         Replay audit{*work};
         watching=dest;active=&audit;
         native();

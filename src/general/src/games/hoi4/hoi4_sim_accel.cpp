@@ -2320,9 +2320,12 @@ FnStateCtrlMatch g_orig_state_ctrl_match = nullptr;
 FnTagIsSame      g_orig_tag_is_same      = nullptr;
 
 uint8_t __fastcall DetourStateCtrlMatch(const uint8_t* obj, const uint8_t* state) noexcept {
+    if (!obj || !state) return 0u;
     const int32_t target = *reinterpret_cast<const int32_t*>(state + 0xD8);
     int64_t n = static_cast<int64_t>(*reinterpret_cast<const int32_t*>(obj + 0x3EC));
     const uint8_t* cur = *reinterpret_cast<const uint8_t* const*>(obj + 0x3E0);
+    // No per-resource override: the existing owner-vs-owner fallback matches.
+    if (n <= 0 || !cur) return 1u;
     const uint8_t* const end = cur + n * 8;
 
     while (n > 0) {
@@ -4121,8 +4124,16 @@ FnModGetVal           g_sres_mod_get_fn       = nullptr;
 __declspec(noinline) int64_t* StateResOutputFuelSlow(
     const uint8_t* state, int64_t* out, int64_t base_v, int64_t t2, int64_t mult_b) noexcept {
     const uint8_t* const owner_obj = *reinterpret_cast<const uint8_t* const*>(state + 0x80);
+    if (!owner_obj) {
+        *out = 0;
+        return out;
+    }
     const uint8_t* const ctry = static_cast<const uint8_t*>(
         DetourTagGetCountry(reinterpret_cast<const uint32_t*>(owner_obj + 0xCC)));
+    if (!ctry) {
+        *out = 0;
+        return out;
+    }
     int64_t mod_val = 0;
     g_sres_mod_get_fn(reinterpret_cast<const CModifierView*>(ctry + 0x5B8), &mod_val, 0xDDu);
     const int64_t adj_base = static_cast<int64_t>(
@@ -4132,14 +4143,28 @@ __declspec(noinline) int64_t* StateResOutputFuelSlow(
     return out;
 }
 
+// Counts are resource slots, not int64 lanes. During teardown the owner can
+// outlive any one of the three arrays. Check each selected slot independently.
+inline const int64_t* TradeResourceArray(const uint8_t* item, size_t offset, int32_t id) noexcept {
+    if (id < 0 || id >= *reinterpret_cast<const int32_t*>(item + offset + 0x0C)) return nullptr;
+    return *reinterpret_cast<const int64_t* const*>(item + offset);
+}
+
 int64_t* __fastcall DetourStateResOutput(
     const uint8_t* state, int64_t* out, int32_t res_id,
     int64_t mult_b, int64_t mult_a, uint8_t use_slot90) noexcept {
+    if (!state) {
+        *out = 0;
+        return out;
+    }
+    const auto* arr2a0 = TradeResourceArray(state, 0x2A0, res_id);
+    const auto* arr_alt = TradeResourceArray(state, use_slot90 ? 0x90 : 0x140, res_id);
+    if (!arr2a0 || !arr_alt) {
+        *out = 0;
+        return out;
+    }
     const int64_t idx2 = static_cast<int64_t>(res_id) * 2;
-    const int64_t* const arr2a0 = *reinterpret_cast<const int64_t* const*>(state + 0x2A0);
     const int64_t base_v = arr2a0[idx2];
-    const int64_t* const arr_alt = *reinterpret_cast<const int64_t* const*>(
-        state + (use_slot90 ? 0x90 : 0x140));
     const int64_t t1 = static_cast<int64_t>(
         static_cast<uint64_t>(mult_a) * static_cast<uint64_t>(arr_alt[idx2])) / 100000LL;
     const int64_t t2 = static_cast<int64_t>(
@@ -6820,18 +6845,23 @@ int64_t* __fastcall DetourStateGetResourceAmount(
 int64_t* __fastcall DetourStateResourceExportCalc(
     const uint8_t* self, int64_t* out, const uint8_t* res_def,
     int64_t ratio_fp, int64_t arg5_mult, int64_t arg6_mult) noexcept {
-    if (!DetourStateCtrlMatch(self, res_def)) {
+    if (!self || !res_def) {
         *out = 0;
         return out;
     }
     const uint8_t* const state = *reinterpret_cast<const uint8_t* const*>(self + 0x80);
+    const int32_t res_id       = *reinterpret_cast<const int32_t*>(res_def + 0xD8);
+    const auto* arr90 = TradeResourceArray(self, 0x90, res_id);
+    if (!state || !arr90 || !TradeResourceArray(self, 0x2A0, res_id) ||
+        !DetourStateCtrlMatch(self, res_def)) {
+        *out = 0;
+        return out;
+    }
     int64_t extra_v = 0;
     if (*reinterpret_cast<const int32_t*>(state + 0x8BC) != 0 || state[0x1B5] != 0u) {
         g_state_extra_res_fn(state, &extra_v, res_def, nullptr);
     }
 
-    const int32_t res_id = *reinterpret_cast<const int32_t*>(res_def + 0xD8);
-    const int64_t* const arr90 = *reinterpret_cast<const int64_t* const*>(self + 0x90);
     const int64_t slot90_v = arr90[static_cast<int64_t>(res_id) * 2];
 
     int64_t res_out = 0;
@@ -13831,20 +13861,81 @@ bool RunSimAccelUnitTests() {
         int64_t arr2a0_9[8]{}; arr2a0_9[2] = 200000LL; arr2a0_9[6] = 200000LL;
         int64_t arr90_9[8]{};  arr90_9[2]  = 100000LL; arr90_9[6]  = 100000LL;
         int64_t arr140_9[8]{}; arr140_9[2] = 50000LL;  arr140_9[6] = 50000LL;
-        alignas(16) uint8_t own9[0xE0]{};
+        alignas(16) uint8_t own9[0x900]{};
         *reinterpret_cast<uint32_t*>(own9 + 0xCC) = 1u;
         auto* st9 = new uint8_t[0x400]{};
         *reinterpret_cast<uint8_t**>(st9 + 0x80)  = own9;
         *reinterpret_cast<int64_t**>(st9 + 0x90)  = arr90_9;
+        *reinterpret_cast<int32_t*>(st9 + 0x9C)   = 4;
         *reinterpret_cast<int64_t**>(st9 + 0x140) = arr140_9;
+        *reinterpret_cast<int32_t*>(st9 + 0x14C)  = 4;
         *reinterpret_cast<int64_t**>(st9 + 0x2A0) = arr2a0_9;
+        *reinterpret_cast<int32_t*>(st9 + 0x2AC)  = 4;
         *reinterpret_cast<int64_t*>(st9 + 0x3D8)  = 200000LL;
         int64_t sres_out = 0;
         DetourStateResOutput(st9, &sres_out, 1, 150000LL, 100000LL, 0u);
         const bool sres_ok1 = (sres_out == 450000LL);
         DetourStateResOutput(st9, &sres_out, 3, 100000LL, 100000LL, 1u);
         const bool sres_ok2 = (sres_out == 500000LL);
+
+        // Regression guard (Issue #8): destroyed CStateTradeItem has arr90/arr140/arr2a0 & sizes zeroed
+        // while +0x80 (CState*) and +0x18 (owner_tag) remain intact; must return 0 safely instead of CTD.
+        auto* st_dtor = new uint8_t[0x400]{};
+        auto* fake_cstate = new uint8_t[0x900]{};
+        auto* fake_rdef = new uint8_t[0x110]{};
+        *reinterpret_cast<uint32_t*>(st_dtor + 0x18) = 1u;
+        *reinterpret_cast<uint8_t**>(st_dtor + 0x80) = fake_cstate;
+        *reinterpret_cast<int32_t*>(fake_rdef + 0xD8) = 5;
+        int64_t guard_out = -1;
+        DetourStateResOutput(st_dtor, &guard_out, 5, 100000LL, 100000LL, 1u);
+        const bool sres_guard_ok1 = (guard_out == 0);
+        guard_out = -1;
+        DetourStateResourceExportCalc(st_dtor, &guard_out, fake_rdef, 100000LL, 100000LL, 100000LL);
+        const bool sres_guard_ok2 = (guard_out == 0);
+        // Out-of-bounds res_id on a live object must also guard safely.
+        guard_out = -1;
+        DetourStateResOutput(st9, &guard_out, 5, 100000LL, 100000LL, 1u);
+        const bool sres_guard_ok3 = (guard_out == 0);
+        // A partially cleared item must not reach modifier/extra-resource callbacks.
+        auto output_ok = [&](int32_t id, uint8_t slot, int64_t expected) {
+            int64_t v = -1;
+            return DetourStateResOutput(st9, &v, id, 100000LL, 100000LL, slot) == &v && v == expected;
+        };
+        auto export_ok = [&](int32_t id, int64_t expected) {
+            *reinterpret_cast<int32_t*>(fake_rdef + 0xD8) = id;
+            int64_t v = -1;
+            return DetourStateResourceExportCalc(st9, &v, fake_rdef, 100000LL, 100000LL, 100000LL) == &v
+                && v == expected;
+        };
+        *reinterpret_cast<int64_t*>(st9 + 0x348) = 100000LL;
+        bool slots_ok = output_ok(-1, 1, 0) && output_ok(4, 0, 0) && export_ok(-1, 0) && export_ok(4, 0);
+        *reinterpret_cast<int32_t*>(st9 + 0x14C) = 1;
+        slots_ok &= output_ok(1, 0, 0) && output_ok(1, 1, 400000LL);
+        *reinterpret_cast<int32_t*>(st9 + 0x9C) = 1;
+        slots_ok &= output_ok(1, 1, 0) && export_ok(1, 0);
+        *reinterpret_cast<int32_t*>(st9 + 0x9C) = 4;
+        *reinterpret_cast<int64_t**>(st9 + 0x2A0) = nullptr;
+        slots_ok &= output_ok(1, 1, 0) && export_ok(1, 0);
+        *reinterpret_cast<int64_t**>(st9 + 0x2A0) = arr2a0_9;
+        *reinterpret_cast<int32_t*>(st9 + 0x2AC) = 1;
+        slots_ok &= output_ok(1, 1, 0) && export_ok(1, 0);
+        *reinterpret_cast<int32_t*>(st9 + 0x2AC) = 4;
+        *reinterpret_cast<uint8_t**>(st9 + 0x80) = nullptr;
+        slots_ok &= output_ok(3, 1, 0) && export_ok(1, 0);
+        *reinterpret_cast<uint8_t**>(st9 + 0x80) = own9;
+        ctry_arr9[1] = nullptr;
+        slots_ok &= output_ok(3, 1, 0);
+        ctry_arr9[1] = ctry9;
+        slots_ok &= output_ok(3, 1, 500000LL) && export_ok(1, 300000LL);
+        delete[] fake_rdef;
+        delete[] fake_cstate;
+        delete[] st_dtor;
         delete[] st9;
+        if (!slots_ok) {
+            printf("[FAIL] Trade resource bounds or restored export value\n");
+            return false;
+        }
+        printf("[PASS] Trade map: missing, partial and restored resource slots\n");
 
         auto* r11f8_9 = new uint8_t[0x800]{};
         alignas(16) uint8_t r7a0_9[2 * 0x20]{};
@@ -13870,8 +13961,9 @@ bool RunSimAccelUnitTests() {
 
         delete[] hact_obj; delete[] it_dead; delete[] it_live; delete[] sub_empty;
         delete[] r11f8_9; delete[] ctry9;
-        if (!sres_ok1 || !sres_ok2 || !hact_ok1 || !hact_ok2) {
-            printf("[FAIL] W9.2/W9.3 unit test failed (%d/%d/%d/%d)\n", sres_ok1, sres_ok2, hact_ok1, hact_ok2);
+        if (!sres_ok1 || !sres_ok2 || !sres_guard_ok1 || !sres_guard_ok2 || !sres_guard_ok3 || !hact_ok1 || !hact_ok2) {
+            printf("[FAIL] W9.2/W9.3 unit test failed (%d/%d/%d/%d/%d/%d/%d)\n",
+                   sres_ok1, sres_ok2, sres_guard_ok1, sres_guard_ok2, sres_guard_ok3, hact_ok1, hact_ok2);
             return false;
         }
     }

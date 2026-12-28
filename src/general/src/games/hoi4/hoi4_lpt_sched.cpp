@@ -6,6 +6,9 @@
 
 #include "hoi4_lpt_sched.h"
 #include "heaf_core.h"
+#ifdef HEAF_SUPPLY_PREP
+#include "supply_prep.h"
+#endif
 #include "hoi4_jzmc_accel.h"
 #include "hoi4_sigs.h"
 #include "hook_util.h"
@@ -599,6 +602,9 @@ void __fastcall DetourLambdaSupCtry(void* arg) {
         if (slot < 0) break;
         const uint32_t idx = g_disp_sup_ctry.OriginalIndex(slot);
         void* const obj    = slots[idx_data[idx]];
+#ifdef HEAF_SUPPLY_PREP
+        heaf::supply_prep::Task preparation(slot,idx_data[idx]);
+#endif
         const uint64_t t0  = __rdtsc();
         heaf::Worker scope(true);
         if (obj) g_fn_sup_ctry_body(obj);

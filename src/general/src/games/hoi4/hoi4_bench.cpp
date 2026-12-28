@@ -27,7 +27,8 @@
 #include "slab_alloc.h"
 #include "os_tune.h"
 #ifdef HEAF_TICK_PLACEMENT
-#include "tick_placement.h"
+#include "runtime_placement.h"
+#include "supply_prep.h"
 #endif
 #include "fpu_guard.h"
 #include "async_log.h"
@@ -70,6 +71,9 @@ std::vector<double> g_day_wall_samples;
 std::vector<double> g_day_work_samples;
 
 void __fastcall DetourHourlyTick(void* game_state) {
+#ifdef HEAF_TICK_PLACEMENT
+    heaf::runtime_placement::TickBoundary commandBoundary;
+#endif
     eng::fpu::EnsureDeterministicMxcsr();
     if (!g_drain_started) {
         g_drain_started = true;
@@ -202,6 +206,34 @@ bool InitHourlyBench(uintptr_t host_base, const BenchConfig& cfg, double plugin_
         return false;
     }
     g_orig_hourly_tick = reinterpret_cast<FnHourlyTick>(orig);
+#ifdef HEAF_TICK_PLACEMENT
+    // Called synchronously on process attach. Never broaden the existing
+    // placement opt-in, PE contract, topology or process-affinity checks.
+    namespace rp=heaf::runtime_placement;
+    const auto& policy=heaf::placement::policy;
+    if(policy.expected==0x10000 && policy.perf==0xffff && GetActiveProcessorCount(0)==32){
+        auto matches=[&](uintptr_t offset,const auto& pattern){
+            unsigned char bytes[sizeof(pattern)-1]{};
+            return eng::patch::SafeReadBytes(host_base+offset,bytes,sizeof bytes) &&
+                   std::memcmp(bytes,pattern,sizeof bytes)==0;
+        };
+        auto configure=[&](heaf::placement::Policy& local){
+            local.configure(true,GetActiveProcessorGroupCount(),32,policy.perf);
+            return local.expected==policy.expected && local.perf==policy.perf;
+        };
+        if(rp::restoreSites(matches) && configure(rp::restorePolicy)){
+            rp::attachThread=GetCurrentThreadId();
+            rp::restoreBound=eng::patch::InstallVTableHook("HOI4_FirstDeviceRestore",
+                host_base+rp::restoreSlot,host_base+rp::restoreEntry,
+                reinterpret_cast<void*>(&rp::restore),&rp::originalRestore);
+        }
+        if(rp::commandSites(matches) && configure(rp::commandPolicy)){
+            rp::accepted=host_base+rp::resume;
+            rp::commandBound=eng::patch::InstallInlineAuto("HOI4_CommandLead",
+                host_base+rp::commandEntry,5,21,reinterpret_cast<void*>(&rp::command),&rp::originalCommand);
+        }
+    }
+#endif
     return true;
 }
 
@@ -240,6 +272,10 @@ void WriteSummaryReport(const char* dll_dir, const char* pe_summary) {
         fprintf(fp,"GuiCleanup: bound=%u completed=%llu unsupported=%llu removed=%llu pending=%llu\n",
             unsigned(ui::minimum!=0),ui::completed.load(),ui::malformed.load(),ui::removed.load(),ui::cleared.load());
     }
+    heaf::runtime_placement::report(fp);
+#ifdef HEAF_SUPPLY_PREP
+    heaf::supply_prep::report(fp);
+#endif
     const auto& pl = heaf::placement::policy;
     fprintf(fp, "TickPlacement: eligible=%d moved=%u restored=%u faults=%u\n",
             int(pl.expected != 0), pl.moved.load(), pl.restored.load(), pl.faults.load());

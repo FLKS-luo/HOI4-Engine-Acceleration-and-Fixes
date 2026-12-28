@@ -1,6 +1,10 @@
 ﻿# HEAF v1.0.3 · 来源与许可 / Credits and notices
 
-2026-12-27 · FLKS-luo
+2026-12-28 · FLKS-luo
+
+r215：新增批内补给协作、结算间命令与首次画面恢复的临时调度。 / Adds checked in-batch supply preparation and scoped placement for command processing and initial graphics restoration.
+
+r214（整合至 r215）：移植并扩展 nsYW/HOI4-Perf-Accelerator v1.2.4 的列车炮队列与贸易资源数组修复，保留原 SDK。 / Backports and extends the railway gun queue and trade resource fixes from nsYW/HOI4-Perf-Accelerator v1.2.4 (beb5713, 34662a6); SDKs unchanged.
 
 r213：安装器显式声明 .NET Framework 4.8，修复部分环境中的在线更新连接。 / The installer targets .NET Framework 4.8 for HTTPS compatibility. Game binaries are unchanged from r212.
 

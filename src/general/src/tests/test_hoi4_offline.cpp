@@ -56,20 +56,28 @@ bool MapPeImageOffline(const char* path, std::vector<uint8_t>& out_img) {
 
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(raw.data());
     if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    if (dos->e_lfanew < 0 || size_t(dos->e_lfanew) > raw.size() - sizeof(IMAGE_NT_HEADERS64)) return false;
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(raw.data() + dos->e_lfanew);
+    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+        nt->FileHeader.SizeOfOptionalHeader < sizeof(IMAGE_OPTIONAL_HEADER64)) return false;
     if (nt->Signature != IMAGE_NT_SIGNATURE ||
         nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return false;
 
     const uint32_t img_sz = nt->OptionalHeader.SizeOfImage;
     const uint32_t hdr_sz = nt->OptionalHeader.SizeOfHeaders;
+    const size_t end_table = size_t(dos->e_lfanew) + offsetof(IMAGE_NT_HEADERS64, OptionalHeader)
+        + nt->FileHeader.SizeOfOptionalHeader + size_t(nt->FileHeader.NumberOfSections) * sizeof(IMAGE_SECTION_HEADER);
+    if (!nt->FileHeader.NumberOfSections || end_table > hdr_sz || hdr_sz > raw.size() ||
+        hdr_sz > img_sz || img_sz > 1024u * 1024u * 1024u) return false;
     out_img.assign(img_sz, 0);
     std::memcpy(out_img.data(), raw.data(), std::min<size_t>(hdr_sz, raw.size()));
 
     const auto* sec = IMAGE_FIRST_SECTION(nt);
     for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
         if (sec[i].SizeOfRawData == 0) continue;
-        if (sec[i].PointerToRawData + sec[i].SizeOfRawData > raw.size()) continue;
-        if (sec[i].VirtualAddress >= img_sz) continue;
+        if (size_t(sec[i].PointerToRawData) + sec[i].SizeOfRawData > raw.size() ||
+            sec[i].VirtualAddress < hdr_sz || sec[i].VirtualAddress >= img_sz ||
+            sec[i].SizeOfRawData > img_sz - sec[i].VirtualAddress) return false;
         const size_t copy_len = std::min<size_t>(
             sec[i].SizeOfRawData, static_cast<size_t>(img_sz - sec[i].VirtualAddress));
         std::memcpy(out_img.data() + sec[i].VirtualAddress,
@@ -794,7 +802,13 @@ static bool TestDelivery(const uint8_t* image,size_t length) {
     return true;
 }
 
+#include "diagnose_hoi4.h"
+
 int main(int argc, char** argv) {
+    const bool layout = argc >= 2 && std::strcmp(argv[1], "--diagnose-layout") == 0;
+    if (layout || (argc >= 2 && std::strcmp(argv[1], "--diagnose") == 0)) {
+        return argc == 3 ? DiagnoseHoi4Image(argv[2], layout) : 2;
+    }
     printf("=== %s v%s Offline Verification Suite ===\n",
            HOI4_PERF_PRODUCT_NAME, HOI4_PERF_VERSION_STR);
 

@@ -56,7 +56,6 @@ add_library(hoi4_perf_accel SHARED
     src/games/hoi4/hoi4_sigs.cpp
     src/games/hoi4/hoi4_startup.cpp
     src/games/hoi4/hoi4_save_accel.cpp
-    src/games/hoi4/hoi4_mp_accel.cpp
     src/games/hoi4/hoi4_threadpool.cpp
     src/games/hoi4/hoi4_frame_gov.cpp
     src/games/hoi4/hoi4_sim_accel.cpp
@@ -105,10 +104,10 @@ set_target_properties(hoi4_perf_accel PROPERTIES
 # ==============================================================================
 add_executable(test_hoi4_offline
     src/tests/test_hoi4_offline.cpp
+    src/games/hoi4/hoi4_mp_accel.cpp # Legacy controller tests only; not linked by the player DLL.
     src/games/hoi4/hoi4_sigs.cpp
     src/games/hoi4/hoi4_startup.cpp
     src/games/hoi4/hoi4_save_accel.cpp
-    src/games/hoi4/hoi4_mp_accel.cpp
     src/games/hoi4/hoi4_threadpool.cpp
     src/games/hoi4/hoi4_sim_accel.cpp
     src/games/hoi4/hoi4_supply_pwch.cpp
@@ -120,7 +119,9 @@ add_executable(test_hoi4_offline
     src/games/hoi4/hoi4_lpt_sched.cpp
     src/games/hoi4/hoi4_collapse_accel.cpp
 )
+target_compile_definitions(test_hoi4_offline PRIVATE HEAF_MP_TESTS=1)
 target_include_directories(test_hoi4_offline PRIVATE
+    "${CMAKE_SOURCE_DIR}/src/tests"
     "${CMAKE_SOURCE_DIR}/src/games/hoi4"
 )
 target_link_libraries(test_hoi4_offline PRIVATE
@@ -147,7 +148,29 @@ endforeach()
 
 option(HEAF_PLAYER_FULL "Use the full-speed player profile" OFF)
 if(HEAF_PLAYER_FULL)
+ set(_installer "${CMAKE_CURRENT_SOURCE_DIR}/../../installer")
+ option(HEAF_WORKSHOP_SYNC "Build the optional Workshop exit helper" ON)
+ if(HEAF_WORKSHOP_SYNC AND EXISTS "${_installer}/channel.json")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(_sync "${CMAKE_BINARY_DIR}/sync")
+    add_custom_command(OUTPUT "${_sync}/sync_pin.h" "${_sync}/HEAF.ExitSync.exe"
+        COMMAND "${Python3_EXECUTABLE}" -B "${_installer}/build_sync.py" "${_sync}"
+        DEPENDS "${_installer}/ExitSync.cs" "${_installer}/build_sync.py"
+                "${_installer}/channel.json" "${_installer}/package.py" VERBATIM)
+    target_sources(hoi4_perf_accel PRIVATE "${_sync}/sync_pin.h")
+    target_include_directories(hoi4_perf_accel PRIVATE "${_sync}")
+    target_compile_definitions(hoi4_perf_accel PRIVATE HEAF_WORKSHOP_SYNC=1)
+ endif()
+ set(_revision_file "${CMAKE_CURRENT_SOURCE_DIR}/../../installer/revision.txt")
+ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_revision_file}")
+ file(READ "${_revision_file}" _revision)
+ string(STRIP "${_revision}" _revision)
+ string(LENGTH "${_revision}" _digits)
+ if(NOT _revision MATCHES "^[1-9][0-9]*$" OR _digits GREATER 8)
+  message(FATAL_ERROR "Invalid HEAF revision in installer/revision.txt")
+ endif()
  foreach(t hoi4_perf_accel test_hoi4_offline)
+  target_compile_definitions(${t} PRIVATE HEAF_PLAYER_REVISION="${_revision}")
   target_compile_options(${t} PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/player_full.h")
  endforeach()
 endif()

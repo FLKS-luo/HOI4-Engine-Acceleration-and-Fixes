@@ -1,8 +1,9 @@
 #pragma once
 #include "hoi4_body_contracts.h"
+#include "mp_guard.h"
 
 // Diagnostic only: no cache, no contract regeneration, no live module.
-static int DiagnoseHoi4Image(const char* path, bool include_layout) {
+static int DiagnoseHoi4Image(const char* path, bool include_layout, bool player=false) {
     std::vector<uint8_t> image;
     if (!MapPeImageOffline(path, image)) {
         puts("ERROR\timage-unreadable");
@@ -31,6 +32,13 @@ static int DiagnoseHoi4Image(const char* path, bool include_layout) {
                unsigned(layout_ok), s.struct_offsets_resolved,
                s.off_task_impl, s.off_task_state, s.off_worker_priority,
                s.off_present_vsync, s.off_gs_tag_to_idx, s.off_gs_countries);
+    }
+    bool mp_ok=true;
+    if (player) {
+        const auto b=heaf::mp::inspect(base,s);
+        mp_ok=b.slot!=nullptr;
+        printf("MPGUARD2\t%s\t%08X\t%08X\t%X\n",b.reason,s.rva_gamestate_ptr,
+               s.rva_hourly_tick,heaf::mp::countOffset);
     }
     unsigned failed = 0, unknown = 0, slots = 0;
     auto entry = [&](const char* name, uint32_t rva, unsigned len,
@@ -63,5 +71,5 @@ static int DiagnoseHoi4Image(const char* path, bool include_layout) {
     HOI4_BODY_CONTRACT_SLOTS(DIAG_SLOT)
 #undef DIAG_SLOT
     printf("END\t%u\t%u\t%u\n", slots, failed, unknown);
-    return (!core || failed || (include_layout && !layout_ok)) ? 3 : 0;
+    return (!core || !mp_ok || failed || (include_layout && !layout_ok)) ? 3 : 0;
 }

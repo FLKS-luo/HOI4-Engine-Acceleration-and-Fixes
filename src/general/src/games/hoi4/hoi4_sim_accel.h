@@ -73,7 +73,6 @@ struct SimAccelConfig {
     bool enable_jzmc_accel          = true;
     bool enable_unit_ai_accel       = true;
     bool enable_render_accel        = true;
-    void (*mp_activity_cb)()     = nullptr;
     bool (*is_ecore_fn)() noexcept = nullptr;
     void (*get_pool_split_fn)(uint32_t& out_p_slots, uint32_t& out_e_slots) noexcept = nullptr;
 };
@@ -118,6 +117,7 @@ struct SimAccelStats {
     uint32_t wave25_hooked       = 0;
     uint32_t wave26_hooked       = 0;
     uint32_t wave27_hooked       = 0;
+    bool naval_route=false, naval_memo=false, land_route=false, rail_route=false;
     uint32_t late_game_hooked    = 0;
     uint32_t lpt_sched_hooked    = 0;
     uint32_t supply_pwch_hooked  = 0;
@@ -155,6 +155,7 @@ bool RunSimAccelUnitTests();
 
 bool RunIntraHourNavalPortParityTest();
 bool RunSameAddressReloadLifecycleTest();
+bool RunNavalTieParityTest();
 bool RunMpOosRegressionUnitTests();
 
 }

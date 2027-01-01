@@ -1,4 +1,4 @@
-﻿"""Compare two offline HEAF scans. Never load the game, change an override or install a module."""
+"""Compare two offline HEAF scans. Never load the game, change an override or install a module."""
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +19,15 @@ FIELDS = ('任务等待 · 任务指针', '任务等待 · 状态', '工作线�
           '画面提交 · 垂直同步', '游戏状态 · 国家索引', '游戏状态 · 国家列表')
 
 
-def decode(text):
+MP_REASONS = {
+    'ok': '通过', 'image': '游戏映像变更', 'world-slot': '世界指针位置变更',
+    'hour-entry': '小时入口变更', 'world-load': '世界读取变更', 'hour-call': '小时调用变更',
+    'multi-test': '多人条件变更', 'count-read': '人数读取变更',
+    'list-read': '名单位置变更', 'speed-read': '速度读取变更',
+}
+
+
+def decode_all(text):
     """LAYOUT1 is optional for existing baselines only. Compare like with like."""
     header, *lines, tail = text.strip().splitlines()
     tag, stamp, size, core = header.split('\t')
@@ -32,6 +40,16 @@ def decode(text):
         require(ok in ('0', '1') and 0 <= int(resolved) <= len(FIELDS))
         require(ok == '0' or (int(resolved) == len(FIELDS) and all(offsets)))
         layout = (ok == '1', int(resolved), offsets)
+    mp = None
+    if lines and lines[0].startswith('MPGUARD2\t'):
+        require(layout is not None)
+        _, why, world, tick, offset = lines.pop(0).split('\t')
+        require(why in MP_REASONS)
+        pos = tuple(int(v, 16) for v in (world, tick, offset))
+        require(all(0 <= v <= 0xffffffff for v in pos))
+        if why == 'ok':
+            require(all(pos) and max(pos) < int(size, 16))
+        mp = why, pos
     rows = {}
     for line in lines:
         tag, name, state, rva, length = line.split('\t')
@@ -44,7 +62,13 @@ def decode(text):
     counts = Counter(x[0] for x in rows.values())
     require(tag == 'END' and BOUNDARIES <= rows.keys() and int(slots) + len(BOUNDARIES) == len(rows))
     require(sum(counts[k] for k in REASON) == int(failed) and counts['located'] == int(unknown))
-    return (stamp, size), core == '1', rows, layout
+    if mp and mp[0] == 'ok':
+        require(mp[1][1] == rows['hourly_tick'][1])
+    return (stamp, size), core == '1', rows, layout, mp
+
+
+def decode(text):
+    return decode_all(text)[:4]
 
 
 def parse(text):
@@ -64,9 +88,19 @@ def compare_layout(prior, current):
 
 
 def compare(baseline, actual, supplemental=()):
-    ref, ready, old, prior = decode(baseline)
+    ref, ready, old, prior, old_mp = decode_all(baseline)
     require(ready and all(r[0] not in REASON for r in old.values()))
-    version, core, rows, layout = decode(actual)
+    version, core, rows, layout, mp = decode_all(actual)
+    require(bool(old_mp) == bool(mp))
+    if old_mp:
+        require(old_mp[0] == 'ok')
+        reason, (world, tick, offset) = mp
+        detail = f'联机识别：{MP_REASONS[reason]} · 世界 {world:08X} / 小时 {tick:08X} / 人数 +{offset:X}'
+        if mp != old_mp:
+            if reason == 'ok':
+                detail = '联机识别：位置与基线不符。' + detail.split(' · ', 1)[1]
+            detail += '。保留原生传档、存档与画面保护。先复核 mp_guard.h 和解析入口；不得复用旧地址。'
+        supplemental = [(mp == old_mp, detail), *supplemental]
     aligned, field_report = compare_layout(prior, layout)
     good, repair, review, details = [], [], [], []
     moved_names = set()
@@ -117,6 +151,7 @@ def main(supplement=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('game', type=Path)
     ap.add_argument('--require-layout', action='store_true', help='reject legacy baseline without structure offsets')
+    ap.add_argument('--require-mp', action='store_true', help='require a --diagnose-player baseline')
     ap.add_argument('--scanner', type=Path, default=here / 'test_hoi4_offline.exe')
     ap.add_argument('--baseline', type=Path, default=here / 'baseline.tsv')
     ap.add_argument('--reports', type=Path, default=here / 'reports')
@@ -125,9 +160,11 @@ def main(supplement=None):
         src = args.game.resolve(strict=True)
         baseline = args.baseline.read_text('ascii')
         before = src.stat()
-        layout = decode(baseline)[3]
+        layout, mp = decode_all(baseline)[3:]
+        if args.require_mp and not mp:
+            raise ValueError('缺少联机判据：使用已验收版本的 --diagnose-player 基线')
         require(layout is not None or not args.require_layout)
-        mode = '--diagnose-layout' if layout is not None else '--diagnose'
+        mode = '--diagnose-player' if mp else ('--diagnose-layout' if layout is not None else '--diagnose')
         proc = subprocess.run([args.scanner.resolve(strict=True), mode, src],
                               capture_output=True, timeout=120)
         if proc.returncode not in (0, 3):
@@ -144,7 +181,7 @@ def main(supplement=None):
         (folder / 'scan.tsv').write_text(text, encoding='ascii')
         path = folder / '诊断结果.txt'
         path.write_text(report, encoding='utf-8-sig')
-        print('\n'.join(report.splitlines()[:4 + len(extra)]), path, sep='\n')
+        print('\n'.join(report.splitlines()[:4 + len(extra) + int(bool(mp))]), path, sep='\n')
         return status
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f'未得出兼容结论：{exc}', file=sys.stderr)

@@ -1,4 +1,4 @@
-﻿"""Regression for the read-only diagnosis report. Fixtures are text, never patched game files."""
+"""Regression for the read-only diagnosis report. Fixtures are text, never patched game files."""
 import sys
 from pathlib import Path
 from diagnose import compare, parse
@@ -25,6 +25,23 @@ def main(src):
                 continue
             raise AssertionError('incorrectly accepted partial layout')
         print('PASS 6 field-only changes, partial resolution and missing, duplicate, incomplete layouts')
+    guard = next((row for row in ref.splitlines() if row.startswith('MPGUARD2\t')), None)
+    if guard:
+        for reason in ['image', 'world-slot', 'hour-entry', 'world-load', 'hour-call', 'multi-test',
+                       'count-read', 'list-read', 'speed-read']:
+            status, msg = compare(ref, ref.replace(guard, guard.replace('ok', reason)))
+            assert status == 3 and 'mp_guard.h' in msg
+        for index in (2, 4):
+            values = guard.split('\t')
+            values[index] = f'{int(values[index],16)+8:X}'
+            assert compare(ref, ref.replace(guard, '\t'.join(values)))[0] == 3
+        for bad in ('', guard + '\n' + guard + '\n', guard.replace('ok', 'invalid')):
+            try:
+                compare(ref, ref.replace(guard + '\n', bad))
+            except ValueError:
+                continue
+            raise AssertionError('missing, duplicate or invalid guard')
+        print('PASS 9 MP reasons, slot/count drift, absent/duplicate/unknown guard')
     normal = next(line for line in ref.splitlines() if '\tverified\t' in line)
     name = normal.split('\t')[1]
     for problem in ['length', 'unresolved', 'mismatch']:
@@ -37,7 +54,17 @@ def main(src):
     moved = ref.replace(version[0], '00010101', 1)
     assert compare(ref, moved)[0] == 3
     edge = rows['hourly_tick'][1]
-    assert compare(ref, ref.replace(f'{edge:08X}', f'{edge+16:08X}', 1))[0] == 3
+    entry = next(line for line in ref.splitlines() if line.startswith('ENTRY\thourly_tick\t'))
+    moved = ref.replace(entry, entry.replace(f'{edge:08X}', f'{edge+16:08X}'))
+    if guard:
+        try:
+            compare(ref, moved)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('inconsistent MP guard and hourly tick')
+        moved = moved.replace(guard, guard.replace('ok','hour-entry').replace(f'{edge:08X}',f'{edge+16:08X}'))
+    assert compare(ref, moved)[0] == 3
     for broken in [ref.replace(normal+'\n', ''), ref.replace(normal, normal+'\n'+normal),
                    ref.split('END\t')[0], ref.replace(normal, normal.replace('verified', 'other'))]:
         try:

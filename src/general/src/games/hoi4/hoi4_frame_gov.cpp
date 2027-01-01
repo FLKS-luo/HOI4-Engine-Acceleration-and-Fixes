@@ -1,5 +1,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "mp_guard.h"
+#ifdef HEAF_WORKSHOP_SYNC
+#include "exit_sync.h"
+#endif
 #include "hoi4_frame_gov.h"
 #include "heaf_core.h"
 #include "tick_speed.h"
@@ -37,7 +41,6 @@ uint32_t g_off_present_vsync = 0;
 std::atomic<bool>     g_seen_first_tick{false};
 std::atomic<bool>     g_speed5_active{false};
 std::atomic<uint64_t> g_last_render_bits{0};
-std::atomic<uint64_t> g_last_mp_xfer_tick_ms{0};
 
 double g_prev_tick_start_ms     = 0.0;
 double g_prev_tick_end_ms       = 0.0;
@@ -85,7 +88,7 @@ double BitsToDbl(uint64_t u) noexcept {
 inline bool ShouldSkipVisualFrame(double now_ms, bool& out_is_bg) noexcept {
     out_is_bg = false;
     if (!g_seen_first_tick.load(std::memory_order_relaxed) ||
-        IsMpTransferRecentlyActive() ||
+        heaf::mp::protect() ||
         !g_gov.IsSimRecentlyActive(now_ms, 900.0)) {
         return false;
     }
@@ -134,7 +137,7 @@ void __fastcall DetourScriptedWindowMgrUpdate(void* mgr) {
         (now_ms >= g_last_sgui_update_ms) &&
         ((now_ms - g_last_sgui_update_ms) < kScriptedGuiMaxStaleMs);
 
-    if (want_skip_visual && within_stale_cap) {
+    if (want_skip_visual && within_stale_cap && !heaf::mp::protect()) {
         g_scripted_gui_skipped.fetch_add(1, std::memory_order_relaxed);
         return;
     }
@@ -169,7 +172,7 @@ void __fastcall DetourGraphicalMapUpdate(void* gmap, void* camera, float dt, voi
         skip = ShouldSkipVisualFrame(now_ms, is_bg);
     }
 
-    if (skip) {
+    if (skip && !heaf::mp::protect()) {
         if constexpr(heaf::tick_speed::enabled){
             if(!is_bg && !g_speed5_active.load(std::memory_order_relaxed) && heaf::tick_speed::level()==4)
                 ++heaf::tick_speed::rescued;
@@ -188,7 +191,7 @@ void __fastcall DetourGraphicalMapUpdate(void* gmap, void* camera, float dt, voi
 }
 
 void __fastcall DetourEntityAnimUpdate(void* gmap, float dt) {
-    if (g_gmap_hooked && g_skip_render_this_frame) {
+    if (g_gmap_hooked && g_skip_render_this_frame && !heaf::mp::protect()) {
         g_accum_anim_dt += dt;
         if (g_accum_anim_dt > 0.1f) g_accum_anim_dt = 0.1f;
         g_anim_skipped.fetch_add(1, std::memory_order_relaxed);
@@ -203,7 +206,7 @@ void __fastcall DetourInGameIdlerRender(void* idler) {
     hoi4_sim::PollCurrentGameWorldLifecycle();
     g_render_calls.fetch_add(1, std::memory_order_relaxed);
 
-    if (g_gmap_hooked && g_skip_render_this_frame) {
+    if (g_gmap_hooked && g_skip_render_this_frame && !heaf::mp::protect()) {
         g_skip_render_this_frame = false;
         if (g_skip_was_bg) g_render_skipped_bg.fetch_add(1, std::memory_order_relaxed);
         else               g_render_skipped_fg.fetch_add(1, std::memory_order_relaxed);
@@ -228,13 +231,14 @@ void __fastcall DetourInGameIdlerRender(void* idler) {
 
 uint8_t __fastcall DetourSwapChainPresent(void* d3d_dev) {
     hoi4_sim::PollCurrentGameWorldLifecycle();
-    g_present_calls.fetch_add(1, std::memory_order_relaxed);
+    [[maybe_unused]] const auto prior = g_present_calls.fetch_add(1, std::memory_order_relaxed);
+#ifdef HEAF_WORKSHOP_SYNC
+    if (!prior) heaf::workshop::firstPresent();
+#endif
 
     bool skip_vsync = false;
     if (d3d_dev && g_off_present_vsync != 0) {
-        if (IsMpTransferRecentlyActive()) {
-            skip_vsync = true;
-        } else if (g_cfg.startup_skip_vsync && !g_seen_first_tick.load(std::memory_order_relaxed)) {
+        if (g_cfg.startup_skip_vsync && !g_seen_first_tick.load(std::memory_order_relaxed)) {
             skip_vsync = true;
         } else if ((g_cfg.startup_skip_vsync || g_cfg.fg_speed5_decouple) &&
                    heaf::tick_speed::fast(heaf::tick_speed::level(),true) &&
@@ -407,16 +411,6 @@ void NotifyHourlyTick(double start_ms, double end_ms) noexcept {
 
     g_prev_tick_start_ms = start_ms;
     g_prev_tick_end_ms   = end_ms;
-}
-
-void NotifyMpTransferActive() noexcept {
-    g_last_mp_xfer_tick_ms.store(GetTickCount64(), std::memory_order_relaxed);
-}
-
-bool IsMpTransferRecentlyActive() noexcept {
-    const uint64_t last = g_last_mp_xfer_tick_ms.load(std::memory_order_relaxed);
-    if (last == 0ULL) return false;
-    return (GetTickCount64() - last) <= 3000ULL;
 }
 
 double NowMs() noexcept {

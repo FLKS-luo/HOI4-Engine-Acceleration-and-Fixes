@@ -1,6 +1,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#ifdef HEAF_MP_TESTS
+#include "test_mp_work.h"
+#endif
 #include "supply_balance.h"
 #include <intrin.h>
 #include <emmintrin.h>
@@ -5783,6 +5786,8 @@ int64_t CalcAirScoreWingTermForTest(int64_t stat, int64_t cnt) noexcept {
 
 LateAccelStats GetLateAccelStats() noexcept {
     LateAccelStats st{};
+    st.rail_route = g_orig_railway_astar != nullptr;
+    st.land_route = g_orig_land_astar != nullptr;
     st.hooks_installed   = g_hooks_installed;
     st.erms_patches      = g_erms_patches;
     st.wx_micro_stubs    = g_wx_micro_stubs;
@@ -6300,6 +6305,29 @@ bool RunLateAccelUnitTests() {
         const uint8_t blocked_depth = DetourRailwayAStar(
             nullptr, starts_arr, s_provs[3], nullptr, 8, 1, starts_arr, pred_fn, cost_fn, ok_fn);
 
+#ifdef HEAF_MP_TESTS
+        auto capture_rail=g_ctx.state_path_recon_fn;
+        g_ctx.state_path_recon_fn=+[](void* goal,void* out,int32_t) noexcept {
+            auto& r=*static_cast<mp_work::Route*>(out);
+            for (auto* node=static_cast<RailPathNode40*>(goal); node && r.length<8; node=node->parent)
+                r.nodes[r.length++]=*reinterpret_cast<const int32_t*>(node->prov+0xA4);
+        };
+        auto trial=[&](unsigned i) {
+            mp_work::Route r;
+            unsigned deny=(i%4==0) ? 2u : 0u;
+            auto pred=+[](const uint8_t*,const uint8_t* next,void* ctx) noexcept -> uint8_t {
+                return *reinterpret_cast<const uint32_t*>(next+0xA4)!=*static_cast<unsigned*>(ctx);
+            };
+            r.result=DetourRailwayAStar(nullptr,starts_arr,s_provs[3],&r,8,i%7==0?1:0,
+                                         &deny,pred,cost_fn,nullptr);
+            return r;
+        };
+        const bool rail_order=trial(1).nodes[1]==2 && trial(4).nodes[1]==1 && !trial(7).result &&
+                              mp_work::replay("rail",trial);
+        g_ctx.state_path_recon_fn=capture_rail;
+#else
+        constexpr bool rail_order=true;
+#endif
         // 0->1 is improved through 2. Old entry must not re-expand 1->3.
         s_edges[2][0]=1;
         static int rail_expansions;
@@ -6311,7 +6339,7 @@ bool RunLateAccelUnitTests() {
             return out;
         };
         const auto improved=DetourRailwayAStar(nullptr,starts_arr,s_provs[3],nullptr,8,0,starts_arr,pred_fn,relaxed,nullptr);
-        const bool rail_ok = improved && rail_expansions==1 && (found == 1u) && (blocked_depth == 0u) &&
+        const bool rail_ok = rail_order && improved && rail_expansions==1 && (found == 1u) && (blocked_depth == 0u) &&
                              (s_total_g == 200000LL) && (s_fallback_calls == 1u) &&
                              (s_recon_len == 3 && s_recon_path[0] == 0 && s_recon_path[1] == 2 && s_recon_path[2] == 3);
 
@@ -7262,6 +7290,40 @@ bool RunLateAccelUnitTests() {
         const bool baseline_ok = p1_ok && (ok_dup == 0u) && (ok_avoid == 0u) &&
                              (ok2 == 1u && s_lrecon_len == 3 && s_lrecon[1] == 3);
 
+#ifdef HEAF_MP_TESTS
+        auto capture_land=g_fn_land_reconstruct;
+        auto pass_land=g_fn_land_can_pass0;
+        g_fn_land_can_pass0=+[](void*,const uint8_t*,const uint8_t*,const uint8_t*,const uint8_t*) noexcept -> uint8_t { return 1; };
+        struct Result { uint8_t header[0x18]; mp_work::Route route; };
+        g_fn_land_reconstruct=+[](const void* goal,const void* data,void* dest) noexcept {
+            auto& r=static_cast<Result*>(dest)->route;
+            auto* nodes=static_cast<const LandNode24*>(data);
+            auto* node=static_cast<const LandNode24*>(goal);
+            r.cost=node->g;
+            while (r.length<8) {
+                r.nodes[r.length++]=node->prov_id;
+                if (node->parent_id==0) break;
+                node=nodes+node->parent_id;
+            }
+        };
+        auto trial=[&](unsigned i) {
+            alignas(8) uint8_t query[sizeof(qry)];
+            std::memcpy(query,qry,sizeof(qry));
+            uint32_t avoid=i%7==0 ? 1u : 0u;
+            *reinterpret_cast<uint32_t**>(query+0x20)=&avoid;
+            *reinterpret_cast<uint8_t**>(query+0x18)=s_lprovs[i%5==0?2:4];
+            query[0x2D]=uint8_t(i&1);
+            Result output{};
+            output.route.result=DetourLandAStar(pf,&output,query);
+            return output.route;
+        };
+        const bool land_order=trial(1).nodes[1]==3 && trial(5).length==2 && !trial(7).result &&
+                              mp_work::replay("land",trial);
+        g_fn_land_reconstruct=capture_land;
+        g_fn_land_can_pass0=pass_land;
+#else
+        constexpr bool land_order=true;
+#endif
         // A more expensive direct route to 2 remains in the heap behind 1->3->2.
         land_expansions=0;
         s_ledges[1][0].cost=500000;
@@ -7269,7 +7331,7 @@ bool RunLateAccelUnitTests() {
         s_ledges[2][0].cost=900000;
         *reinterpret_cast<int32_t*>(out_arr+0x0C)=0;
         const auto better=DetourLandAStar(pf,out_arr,qry);
-        const bool land_ok=baseline_ok&&better&&land_expansions==1&&s_lrecon_len==4&&s_lrecon[1]==3&&s_lrecon[2]==2;
+        const bool land_ok=land_order&&baseline_ok&&better&&land_expansions==1&&s_lrecon_len==4&&s_lrecon[1]==3&&s_lrecon[2]==2;
         for (int i = 1; i <= 4; ++i) { delete[] s_ldefs[i]; delete[] s_lprovs[i]; s_ldefs[i] = nullptr; s_lprovs[i] = nullptr; }
         delete[] dip1; delete[] ctry1; delete[] ctry2; delete[] gs; delete[] unit;
         g_ctx = saved_ctx; g_orig_land_astar = saved_orig; g_fn_land_precheck = saved_pre;

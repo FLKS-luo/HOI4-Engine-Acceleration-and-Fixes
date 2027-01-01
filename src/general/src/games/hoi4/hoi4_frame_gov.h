@@ -33,10 +33,6 @@ bool InitFrameGovernor(uintptr_t host_base, const FrameGovConfig& cfg);
 
 void NotifyHourlyTick(double start_ms, double end_ms) noexcept;
 
-void NotifyMpTransferActive() noexcept;
-
-bool IsMpTransferRecentlyActive() noexcept;
-
 double NowMs() noexcept;
 
 FrameGovStats GetFrameGovStats();

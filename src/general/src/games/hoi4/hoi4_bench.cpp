@@ -7,7 +7,7 @@
 #include "hoi4_sigs.h"
 #include "hoi4_startup.h"
 #include "hoi4_save_accel.h"
-#include "hoi4_mp_accel.h"
+#include "mp_guard.h"
 #include "hoi4_frame_gov.h"
 #include "hoi4_threadpool.h"
 #include "hoi4_sim_accel.h"
@@ -83,6 +83,7 @@ void __fastcall DetourHourlyTick(void* game_state) {
         eng::log::StartBackgroundDrainThread();
     }
     hoi4_sim::PollGameWorldLifecycle(game_state);
+    heaf::mp::session.beginHour(heaf::mp::binding,game_state,hoi4_save::FlushSaveSpoolBarrier);
     hoi4_sim::RefreshModifierShadowIfNeeded();
 
     const double t0 = hoi4_frame::NowMs();
@@ -341,7 +342,6 @@ void WriteSummaryReport(const char* dll_dir, const char* pe_summary) {
     const auto zng  = ckit::zng::GetZlibBridgeStats();
     const auto st   = hoi4_startup::GetStartupAccelStats();
     const auto sv   = hoi4_save::GetSaveAccelStats();
-    const auto mp   = hoi4_mp::GetMpAccelStats();
     fprintf(fp, "Startup   : vfs_neg=%llu(attr=%llu ff_neg=%llu ff_ex=%llu dirs=%u) | shd_lk=%d(hits=%llu) | tex_neg=%d(hits=%llu) | shader_cache=%d(hit=%llu miss=%llu) | physfs_clamp=%d(calls=%llu saved=%.1fMB) | prefetch(files=%llu bytes=%.1fMB time=%.1fms)\n",
             static_cast<unsigned long long>(st.vfs_neg_create_hits),
             static_cast<unsigned long long>(st.vfs_getattr_hits),
@@ -371,18 +371,13 @@ void WriteSummaryReport(const char* dll_dir, const char* pe_summary) {
             static_cast<double>(sv.last_handoff_us) / 1000.0,
             static_cast<double>(sv.last_disk_commit_us) / 1000.0,
             static_cast<unsigned long long>(sv.barrier_flushes));
-    fprintf(fp, "MpTransfer: active=%d hooks=%u max_win=%u | xfers(start=%llu done=%llu) | chunks=%llu ack_refill=%llu retx=%llu bp=%llu pace=%llu steam_pkt=%llu\n",
-            mp.active ? 1 : 0,
-            mp.hooks_installed,
-            mp.configured_max_window,
-            static_cast<unsigned long long>(mp.transfers_started),
-            static_cast<unsigned long long>(mp.transfers_completed),
-            static_cast<unsigned long long>(mp.chunks_dispatched),
-            static_cast<unsigned long long>(mp.ack_immediate_refills),
-            static_cast<unsigned long long>(mp.timeout_retransmits),
-            static_cast<unsigned long long>(mp.backpressure_pauses),
-            static_cast<unsigned long long>(mp.pacing_defers),
-            static_cast<unsigned long long>(mp.steam_packets_sent));
+    heaf::mp::session.report(fp,heaf::mp::binding);
+    // A compile-time policy, not a count of transfers handled by the game.
+    fprintf(fp,"MpTransfer: active=0 hooks=0 notifications=0 policy=native-only\n");
+    fprintf(fp,"MPFeatures: lpt=%u supply=%u ai=%u rail=%u land=%u sea=%u sea_memo=%u formula=%u triggers=%u\n",
+            sim.lpt_sched_hooked,sim.supply_pwch_hooked,sim.unit_ai_accel_hooked,
+            unsigned(sim.rail_route),unsigned(sim.land_route),unsigned(sim.naval_route),
+            unsigned(sim.naval_memo),unsigned(sim.formula_jit_hooked),unsigned(sim.bool_trig_jit_hooked));
     fprintf(fp, "SimAccel  : mod=%d arr8=%u varmap=%d/%d/%d sift=%d+%d air=%d sparse=%d leaf=%u frustum=%d script=%d trade=%d gauss=%u sup=%u w6=%u w7=%u w9=%u w10=%u w11=%u w12=%u w14=%u w15=%u w16_17=%u erms=%u w18_19=%u stubs=%u w20=%u w22=%u w23=%u w25=%u w26=%u w27=%u late=%u gui_null_rescued=%llu resets=%llu (0-atomic)\n",
             sim.mod_get_hooked ? 1 : 0,
             sim.array_insert_hooked,

@@ -1,25 +1,32 @@
-﻿# HOI4 引擎加速与综合修复
-**HOI4 Engine Acceleration & Fixes · v1.0.3 r215**　·　[English](#english)　·　[下载 / Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases)
+# HOI4 引擎加速与综合修复
+**HOI4 Engine Acceleration & Fixes · v1.0.3 r217**　·　[English](#english)　·　[下载 / Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases)
 
 面向《钢铁雄心 IV》的独立引擎插件。重点减少开局加载、战时补给与寻路、每日结算和存档时的重复计算。原版可直接使用，不要求安装任何其他模组。
 
-**适用范围：** Windows x64 · HOI4 1.20.2.1.0f3f（cd8b）· 本版以单人非铁人模式为测试范围。实际改善取决于处理器、战局和模组组合。
+**适用范围：** Windows x64 · HOI4 1.20.2.1.0f3f（cd8b）· r217 目前为离线验收候选，双端联机尚待实测。实际改善取决于处理器、战局和模组组合。
 
-## HEAF v1.0.3 · r215
+## HEAF v1.0.3 · r217
 
-**战时流畅性、列车炮寻路与贸易地图修复** · 核心标识：`player-balanced-215`
+**自动联机保护** · 核心标识：`player-balanced-217`
+
+- 进房、发包与重传交给游戏处理。人数未知或已见多人时，新存档不转给后台写入，地图、脚本窗口、动画和渲染不走跳帧路径。首次只看到 1 人时仍可使用单人策略；同局见过多人后不因临时掉线而解除保护。
+- 不因两端看到的人数时机不同切换模拟算法。校验海军寻路中会改变等成本选路的港口，即使它不在旧路线里。
+
+### [Steam 工坊版](https://steamcommunity.com/sharedfiles/filedetails/?id=3866234882) · 退出后同步
+
+1. **首次使用或从 r215 升级**：关闭游戏和启动器，打开工坊目录，运行 `HEAF.bat` 选 **1**，核对目录后输入 YES。曾启用独立 ZIP 自动更新的玩家，先用原包「取消自动更新.bat」撤销。
+2. **想自动同步**：再运行一次，选 **4** 确认授权。首次画面回调时，HEAF.ExitSync.exe 检查 Steam 已下载的文件。如有签名有效的新版，本局仍用旧版，退出游戏和启动器后备份并更新，**下次启动生效**。助手不联网、不建计划任务。没有新版就退出。
+3. **想马上更新或准备联机**：关闭游戏和启动器，直接选 **1**。启动过早崩溃、游戏版本或助手变化时，也用新版菜单检查，再按需选 **1 → 4**。选 **2** 查看状态，**5** 关闭同步，**3** 卸载后再取消订阅。详见 README_INSTALL.txt。
+
+### 保留自 r215 的改进
+
+**战时流畅性、列车炮寻路与贸易地图修复**
 
 - **战时补给**：在同一批大型补给任务内，空闲线程可提前准备后续查询。使用前按当前地图、通行权限和费用复核，数据有变化或结果未就绪时照常计算。
 - **小时结算**：在符合条件的混合架构 CPU 上，让两次结算之间的部分命令计算临时使用性能核，进入下一次模拟前恢复原设置，减少战时长停顿。
 - **首次进局**：首次恢复画面对象时也可临时使用性能核，完成后恢复。两项新调度只在已验证的游戏入口与处理器布局匹配时开启，不改变整局的核心分配。
 - **列车炮**：修复分配给集团军后可能因寻路队列错误而停在原地的问题。
 - **贸易地图**：资源列表为空、缺项或资源编号越界时，避免读取无效数据。
-
-请完整解压新包，关闭游戏和启动器，按需选择一项：
-
-- **首次安装**：运行新包的「自动安装.bat」。
-- **已安装旧版，只想更新**：运行新包的「更新.bat」。如果旧版在线检查失败，不必先卸载。
-- **要继续自动更新**：运行新包的「自动安装并授权以后自动更新.bat」，按提示输入 YES（若出现）和 AUTO。即使以前授权过，也请用新包重新授权一次，以替换旧的后台更新器。
 
 ### 延续自 r212 的优化
 
@@ -28,9 +35,9 @@
 - **混合核调度**：符合条件时，让拖到最后的国家任务和高负载补给任务临时优先使用性能核，任务结束后恢复。
 - **存档与读档**：减少连续存档时的缓冲区扩容，补上界面清理时对无效对象地址的保护。间歇性闪退仍在观察。
 
-## 安装
+## 独立 Windows ZIP 安装
 
-1. 完整解压 Windows x64 玩家包。已从工坊下载？在 Paradox 启动器中找到组件，点击「在文件夹中显示」即可。
+1. 完整解压独立 Windows x64 玩家包。工坊离线版请使用包内 HEAF.bat。
 2. 保留文件夹，关闭游戏和启动器。
 3. **只选一个**：双击 `自动安装.bat`，或双击 `自动安装并授权以后自动更新.bat`。
 4. 安装器会查找 Steam 游戏库。找不到或有多份时，粘贴包含 hoi4.exe 的文件夹路径。核对游戏目录和冲突提示，输入 `YES` 确认安装。选择自动更新的玩家，再按提示输入 `AUTO` 授权。
@@ -52,13 +59,13 @@
 | 事件与脚本 | 加速常见触发器、公式、修正值、变量、数组、国家标记和民族精神查询，减少多层脚本反复查表。 |
 | 画面与界面 | 五速时分开安排画面刷新与模拟推进，后台降低刷新频率；优化可见性判断、绘制排序和界面元素清理。 |
 | 内存与压缩 | 优化小块内存分配、容器清理、定点运算与压缩解压，减少多线程争用。 |
-| 存档与传输 | 将部分存档写入移出主流程，退出时等待写入完成；优化联机传档的分块调度、确认和重传。未对所有联机组合做兼容性验证。 |
+| 存档与传输 | 将部分存档写入移出主流程，退出时等待写入完成；联机传档由原版处理。 |
 | 稳定性 | 防护部分界面空引用和缺失引用，切换对局时清理缓存；启动时检查引擎接口，跳过不匹配的优化。 |
 | 安装与维护 | 自动识别工坊同库游戏目录，支持冲突检查、接管前备份、失败回退、手动更新、可选签名自动更新和卸载还原。 |
 
 另针对作者的《黄粱一梦》及其衍生系列、《帝国雄心》等高负载 MOD 做了额外优化，以改善大型战局的运行流畅度。
 
-## 更新与卸载
+## 独立 Windows ZIP 更新与卸载
 
 - **手动更新**：关闭游戏和启动器，双击 `更新.bat`。也可以下载新版完整包，解压后在新文件夹中运行它。
 - **自动更新**：仅在输入 `AUTO` 后启用。当前 Windows 用户的计划任务每天检查一次 GitHub 最新正式版。如需查看结果，在资源管理器地址栏输入 %LOCALAPPDATA%\HOI4 Engine Accelerator\last-update.log。只替换通过签名清单校验的加载器和核心。游戏运行中、网络不可用或发现其他插件时会暂缓。不会代替你升级安装器。
@@ -76,13 +83,19 @@
 
 ## English
 
-**HOI4 Engine Acceleration & Fixes v1.0.3 r215** is a standalone performance plugin for Hearts of Iron IV. It works with the base game and does not require another mod. The release targets Windows x64 and HOI4 1.20.2.1.0f3f (cd8b). Testing focuses on non-Ironman single-player games. Gains vary with hardware, campaigns and mods.
+**HOI4 Engine Acceleration & Fixes v1.0.3 r217** is a standalone performance plugin for Hearts of Iron IV. It works with the base game and does not require another mod. The release targets Windows x64 and HOI4 1.20.2.1.0f3f (cd8b). This is an offline-tested candidate. Two-PC multiplayer has not yet been tested. Gains vary with hardware, campaigns and mods.
 
-### Install
+### [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3866234882) · Sync on exit
+
+1. **First install or upgrade from r215:** Close the game and launcher. Run HEAF.bat from the Workshop folder, choose **1**, check the path and type YES. Disable any existing ZIP update task first using 取消自动更新.bat from the original ZIP.
+2. **Optional:** Run the menu again and choose **4**. At the first display callback, the local HEAF.ExitSync.exe checks the files Steam has already downloaded. If it finds a newer signed build, it waits for the game and launcher to close, backs up the previous files and applies the update **for the next launch**. No network access or scheduled task. With no update it exits immediately.
+3. **Before multiplayer or for an immediate update:** Close both programs and choose **1**. After an early crash or a game or helper change, check the new menu and repeat **1 → 4** as needed. Choose **2** for status, **5** to opt out, or **3** to uninstall before unsubscribing. See README_INSTALL.txt.
+
+### Standalone Windows ZIP · Install
 
 Stable packages are available on [Releases](https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/releases). Pushing source code or saving a release draft does not trigger updates.
 
-1. Extract the entire Windows x64 package. For Workshop installs, select **Show in folder** in the Paradox Launcher.
+1. Extract the standalone Windows x64 package. For the offline Workshop edition, use HEAF.bat and README_INSTALL.txt instead of these ZIP instructions.
 2. Keep that folder open. Close the game and launcher.
 3. Double-click **one** file: `自动安装.bat` for a standard install, or `自动安装并授权以后自动更新.bat` to opt into daily updates.
 4. Check the game path and any conflict warnings. Enter `YES` to install. Enter `AUTO` at the separate prompt only if you want automatic updates.
@@ -91,17 +104,19 @@ Stable packages are available on [Releases](https://github.com/FLKS-luo/HOI4-Eng
 
 Already using another accelerator? Run `检查冲突.bat` first. Confirming installation backs up and replaces the listed conflicting files. Other plugins that depend on the original `version.dll`, including HOI4-MT, may stop working. Cancel to keep them unchanged.
 
-### Changes in v1.0.3 · r215
+### Changes in v1.0.3 · r217
 
-Core `player-balanced-215` adds five changes:
+The game handles transfers from startup. Unknown or multiplayer samples protect new saves and disable visual skips. Once two or more players have been seen, the same world stays protected on disconnect. A one-person host cannot be distinguished from a solo game by count alone. Naval route reuse now checks ports that can affect tie order even outside the final route.
+
+### Retained from r215
+
+These five improvements remain in `player-balanced-217`:
 
 - A helper can prepare follow-up supply queries within a heavy batch. The requesting thread checks the current map, permissions and costs before using a result. Missing or stale results fall back to normal calculation.
 - On supported hybrid CPUs, selected command processing between simulation ticks can temporarily use performance cores. The previous affinity is restored before the next simulation step.
 - The first graphics device restoration can also use performance cores temporarily. Both new scheduling paths require a matching game build, entry points and CPU layout.
 - Railway guns no longer get stuck because of a pathfinding queue error after army assignment.
 - Trade map resource lookups guard against missing entries and out-of-range resource IDs.
-
-Extract the new ZIP and close the game and launcher. For a fresh install run 自动安装.bat. To upgrade an existing installation run 更新.bat from the **new** folder. To replace an older scheduled updater, run 自动安装并授权以后自动更新.bat and confirm AUTO again.
 
 Since r212, HEAF removes the extra foreground frame hold at speed five, optimizes supply lookups and large deliveries, and temporarily favors performance cores for eligible long-running tasks. It also improves buffer sizing for consecutive saves and guards against invalid GUI references during cleanup. Tested in single-player, non-Ironman games.
 
@@ -117,12 +132,12 @@ Since r212, HEAF removes the extra foreground frame hold at speed five, optimize
 | Scripts | Faster common triggers, formulas, modifiers, variables, arrays, flags and national spirit lookups. |
 | Rendering and UI | Separate speed-five simulation and frame pacing, lower background refresh, accelerate culling and draw sorting, and guard against invalid UI references. |
 | Memory and saves | Reduce allocation contention, optimize containers, fixed-point calculations and compression, and queue save writes with an exit flush. |
-| Transfers | Adjust multiplayer file-transfer scheduling, acknowledgements and retries. Multiplayer compatibility has not been established across all setups. |
+| Transfers | Use native transfer scheduling, acknowledgements and retries. |
 | Stability | Clear session caches on game changes and skip incompatible optimizations when engine checks fail. |
 
 Additional tuning targets demanding mods, including the author's Echoes of the Reich series and derivatives, as well as 帝国雄心.
 
-### Updates and removal
+### Standalone Windows ZIP · Updates and removal
 
 - **Manual update:** Close the game and launcher. Run `更新.bat`. For an offline upgrade, run it from the newer extracted package.
 - **Automatic updates:** After explicit authorization, a Windows task checks the latest stable GitHub release daily for the current user. It verifies a signed manifest before replacing the loader and core. A running game, network failure or other plugins can defer updates. Check %LOCALAPPDATA%\HOI4 Engine Accelerator\last-update.log for the last attempt. The installer itself is not replaced.

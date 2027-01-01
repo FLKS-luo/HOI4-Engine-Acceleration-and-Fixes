@@ -5,7 +5,8 @@
 #include "hoi4_sigs.h"
 #include "hoi4_startup.h"
 #include "hoi4_save_accel.h"
-#include "hoi4_mp_accel.h"
+#include "mp_guard.h"
+#include "heaf_core.h"
 #include "hoi4_threadpool.h"
 #include "hoi4_frame_gov.h"
 #include "hoi4_sim_accel.h"
@@ -188,6 +189,10 @@ void InitPlugin(HMODULE hMod) {
         return false;
     };
 
+    // Resolve before installing any hook. A failed check leaves local I/O and
+    // frame suppression conservative; neither side changes simulation rules.
+    heaf::mp::binding = sub_disabled("mp_guard")
+        ? heaf::mp::Binding{nullptr, "disabled"} : heaf::mp::inspect(hoi4_base,s);
     const bool pin_hybrid = GetPrivateProfileIntA("threadpool", "pin_hybrid_cores", 1, ini) != 0;
     if (!sub_disabled("threadpool") && pin_hybrid && eng::os::IsAsymmetricTopology()) {
         eng::os::SteerSimThreadToPerfCores(true);
@@ -269,23 +274,12 @@ void InitPlugin(HMODULE hMod) {
     hoi4_save::SaveAccelConfig save_cfg{};
     save_cfg.async_save_spool     = GetPrivateProfileIntA("saving", "async_save_spool", 1, ini) != 0;
     save_cfg.skip_set_buffer_hook = startup_ok && hoi4_startup::GetStartupAccelStats().physfs_buf_hooked;
-    save_cfg.is_mp_active_fn      = &hoi4_frame::IsMpTransferRecentlyActive;
+    save_cfg.is_mp_active_fn      = &heaf::mp::protect;
     const bool save_ok = sub_disabled("save")
         ? false
         : hoi4_save::InitSaveAccel(hoi4_base, save_cfg);
 
-    hoi4_mp::MpAccelConfig mp_cfg{};
-    mp_cfg.enabled                = GetPrivateProfileIntA("mp_transfer", "mp_transfer_accel", 1, ini) != 0;
-    mp_cfg.max_in_flight_chunks   = static_cast<uint32_t>(GetPrivateProfileIntA("mp_transfer", "mp_max_in_flight_chunks", 48, ini));
-    mp_cfg.init_in_flight_chunks  = static_cast<uint32_t>(GetPrivateProfileIntA("mp_transfer", "mp_init_in_flight_chunks", 32, ini));
-    mp_cfg.immediate_ack_refill   = GetPrivateProfileIntA("mp_transfer", "mp_immediate_ack_refill", 1, ini) != 0;
-    mp_cfg.bbr_pacing             = GetPrivateProfileIntA("mp_transfer", "mp_bbr_pacing", 1, ini) != 0;
-    mp_cfg.retransmit_timeout_sec = static_cast<double>(GetPrivateProfileIntA("mp_transfer", "mp_retransmit_timeout_sec", 10, ini));
-    mp_cfg.mp_activity_cb         = &hoi4_frame::NotifyMpTransferActive;
-    const bool mp_ok = sub_disabled("mp")
-        ? false
-        : hoi4_mp::InitMpAccel(hoi4_base, mp_cfg);
-
+    // Native lobby/transfer; the player target does not link the legacy controller.
     hoi4_tp::ThreadPoolConfig tp_cfg{};
     tp_cfg.task_wait_backoff   = GetPrivateProfileIntA("threadpool", "task_wait_backoff", 1, ini) != 0;
     tp_cfg.worker_scout_yield  = GetPrivateProfileIntA("threadpool", "worker_scout_yield", 1, ini) != 0;
@@ -344,6 +338,7 @@ void InitPlugin(HMODULE hMod) {
     sim_cfg.state_trade_hash_sync   = GetPrivateProfileIntA("sim_accel", "state_trade_hash_sync", 1, ini) != 0;
     sim_cfg.sort16_fill16_simd      = GetPrivateProfileIntA("sim_accel", "sort16_fill16_simd", 1, ini) != 0;
     sim_cfg.wave11_final_sweep         = ReadIniBoolCompat("sim_accel", "airbase_state_supply_sweep", "wave11_final_sweep", true, ini);
+    // Keep the existing INI key for local hash acceleration only.
     sim_cfg.hash_and_mp_accel          = GetPrivateProfileIntA("sim_accel", "hash_and_mp_accel", 1, ini) != 0;
     sim_cfg.formula_micro_jit          = GetPrivateProfileIntA("sim_accel", "formula_micro_jit", 1, ini) != 0;
     sim_cfg.bool_trigger_micro_jit     = GetPrivateProfileIntA("sim_accel", "bool_trigger_micro_jit", 1, ini) != 0;
@@ -405,7 +400,6 @@ void InitPlugin(HMODULE hMod) {
         sim_cfg.frustum_cull_simd    = false;
         sim_cfg.parallel_render_sort = false;
     }
-    sim_cfg.mp_activity_cb          = &hoi4_frame::NotifyMpTransferActive;
     sim_cfg.is_ecore_fn             = &hoi4_tp::IsCurrentThreadECoreWorker;
     sim_cfg.get_pool_split_fn       = &hoi4_tp::GetWorkerPoolSplit;
     const bool sim_ok = sub_disabled("sim_cache", "sim_accel")
@@ -448,16 +442,20 @@ void InitPlugin(HMODULE hMod) {
 
     const auto hst = eng::patch::GetHookStats();
     const auto sst = hoi4_startup::GetStartupAccelStats();
-    const auto mst = hoi4_mp::GetMpAccelStats();
+    const auto& bind = heaf::mp::binding;
+    _snprintf_s(msg,sizeof(msg),_TRUNCATE,
+        "[MPBuild] core=%s transport=native notifications=off bound=%u reason=%s tick=%u save=%u frame=%u sim=%u",
+        heaf::Policy::label,unsigned(bind.slot!=nullptr),bind.reason,
+        unsigned(bench_ok),unsigned(save_ok),unsigned(fg_ok),unsigned(sim_ok));
+    LogLine(msg);
     _snprintf_s(msg, sizeof(msg), _TRUNCATE,
-                "[READY] %s v%s active: mimalloc=%d vfs=%d seq=%d ff=%d startup=%d(shd=%d shd_lk=%d tex=%d pfs=%d pref=%d/%d) save_spool=%d mp_accel=%d(hooks=%u win=%u) zng=%u tp=%d frame_gov=%d sim=%d bench=%d | struct_off=%u/%u | hooks(near5=%zu abs14=%zu patch=%zu wx_sealed=%d)",
+                "[READY] %s v%s active: mimalloc=%d vfs=%d seq=%d ff=%d startup=%d(shd=%d shd_lk=%d tex=%d pfs=%d pref=%d/%d) save_spool=%d zng=%u tp=%d frame_gov=%d sim=%d bench=%d | struct_off=%u/%u | hooks(near5=%zu abs14=%zu patch=%zu wx_sealed=%d)",
                 HOI4_PERF_PRODUCT_NAME, HOI4_PERF_VERSION_STR,
                 slab_ok ? 1 : 0, vfs_ok ? 1 : 0, seq_ok ? 1 : 0, ff_ok ? 1 : 0, startup_ok ? 1 : 0,
                 sst.shader_cache_active ? 1 : 0, sst.shader_lookup_hooked ? 1 : 0, sst.tex_neg_hooked ? 1 : 0,
                 sst.physfs_buf_hooked ? 1 : 0,
                 sst.prefetch_armed ? 1 : 0, sst.prefetch_learning ? 1 : 0,
                 save_ok ? 1 : 0,
-                mp_ok ? 1 : 0, mst.hooks_installed, mst.configured_max_window,
                 zng_hooks,
                 tp_ok ? 1 : 0, fg_ok ? 1 : 0, sim_ok ? 1 : 0, bench_ok ? 1 : 0,
                 s.struct_offsets_resolved, 6u,
@@ -475,7 +473,6 @@ void ShutdownPlugin(bool process_terminating) {
         eng::log::NotifyProcessTerminating();
     }
     hoi4_save::ShutdownSaveAccel(process_terminating);
-    hoi4_mp::ShutdownMpAccel();
     hoi4_bench::WriteSummaryReport(g_dll_dir, g_pe_summary);
     eng::log::FlushAll();
     hoi4_startup::ShutdownStartupAccel(process_terminating);

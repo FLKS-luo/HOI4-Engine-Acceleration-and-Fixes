@@ -42,6 +42,7 @@ struct LateAccelContext {
 };
 
 struct LateAccelStats {
+    bool rail_route=false, land_route=false;
     uint32_t hooks_installed   = 0u;
     uint32_t erms_patches      = 0u;
     uint32_t wx_micro_stubs    = 0u;

@@ -803,11 +803,15 @@ static bool TestDelivery(const uint8_t* image,size_t length) {
 }
 
 #include "diagnose_hoi4.h"
+#include "test_mp_guard.h"
 
 int main(int argc, char** argv) {
-    const bool layout = argc >= 2 && std::strcmp(argv[1], "--diagnose-layout") == 0;
+    if (argc==2 && std::strcmp(argv[1],"--naval-ties")==0)
+        return hoi4_sim::RunNavalTieParityTest() ? 0 : 1;
+    const bool player = argc >= 2 && std::strcmp(argv[1], "--diagnose-player") == 0;
+    const bool layout = player || (argc >= 2 && std::strcmp(argv[1], "--diagnose-layout") == 0);
     if (layout || (argc >= 2 && std::strcmp(argv[1], "--diagnose") == 0)) {
-        return argc == 3 ? DiagnoseHoi4Image(argv[2], layout) : 2;
+        return argc == 3 ? DiagnoseHoi4Image(argv[2], layout, player) : 2;
     }
     printf("=== %s v%s Offline Verification Suite ===\n",
            HOI4_PERF_PRODUCT_NAME, HOI4_PERF_VERSION_STR);
@@ -1118,6 +1122,7 @@ int main(int argc, char** argv) {
 
     printf("[SIGS] Cold 0-RVA solve: %.2f ms (ts=0x%08X img=0x%X)\n",
            cold.solve_ms, cold.pe_timestamp, cold.pe_size_of_image);
+    if (!CheckMpGuard(img,cold)) return 3;
     if (cold.auto_wildcard_rescued > 0u) {
         printf("[SIGS] auto_wildcard_rescued=%u\n", cold.auto_wildcard_rescued);
     }
@@ -3232,7 +3237,7 @@ int main(int argc, char** argv) {
                cold.rva_meta_eff_exec, cold.near_meta_eff_exec,
                cold.rva_meta_eff_tt, cold.near_meta_eff_tt);
     }
-    printf("[ALL PASS] HOI4 v%s ALL %u 0-RVA hooks + 4 ERMS patches + 4 W^X micro-stubs + AsyncSaveSpool + MpTransferAccel + 64-Shard VFS/FindFirst/TexNeg/ShaderCache/ShaderLookup/PhysFS/Prefetch + SessionLifecycleBus + CGui Null-Crash Shield verified!\n",
+    printf("[ALL PASS] HOI4 v%s ALL %u 0-RVA hooks + 4 ERMS patches + 4 W^X micro-stubs + AsyncSaveSpool + native-only transfer policy (legacy controller tested separately) + 64-Shard VFS/FindFirst/TexNeg/ShaderCache/ShaderLookup/PhysFS/Prefetch + SessionLifecycleBus + CGui Null-Crash Shield verified!\n",
            HOI4_PERF_VERSION_STR,
            69u + 14u + 4u + 6u + 8u + 8u + 10u + 3u + 2u + 2u + 6u + 5u + 7u + 8u + 6u + 11u + 10u + 8u + 32u + 3u + 5u + 6u + 7u + 1u + cold.find_obj_by_id8_count + cold.find_hash_str_count);
     return 0;

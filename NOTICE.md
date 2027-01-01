@@ -1,6 +1,10 @@
-﻿# HEAF v1.0.3 · 来源与许可 / Credits and notices
+# HEAF v1.0.3 · 来源与许可 / Credits and notices
 
-2026-12-28 · FLKS-luo
+2027-01-01 · FLKS-luo
+
+r217：增加工坊自选的本地退出同步，保留手动安装。 / Optional local Workshop synchronization after exit; manual installation remains available.
+
+r216：改用原生传档及本地联机保护，核对海军寻路缓存访问过的港口，增加离线检查与维护诊断。 / Native transfer, local multiplayer safeguards, naval path cache dependency checks and offline diagnostics.
 
 r215：新增批内补给协作、结算间命令与首次画面恢复的临时调度。 / Adds checked in-batch supply preparation and scoped placement for command processing and initial graphics restoration.
 

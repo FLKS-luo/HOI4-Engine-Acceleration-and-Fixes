@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include "modifier_limits.h"
 #include <windows.h>
+#include "mp_guard.h"
 #include "supply_balance.h"
 #include <emmintrin.h>
 #include <intrin.h>
@@ -3295,12 +3296,43 @@ struct NavalMemoEntry {
     int32_t        goal_id    = 0;
     uint32_t       canal_mask = 0u;
     uint8_t        flags      = 0u;
-    uint8_t        found      = 0u;
-    uint16_t       path_len   = 0u;
+    // Reuse the spare tail of path_ids for all port decisions that could
+    // affect heap order. [0,path_len) path, then open ports, then closed.
+    uint8_t        path_len   = 0u;
+    uint8_t        open_end   = 0u;
+    uint8_t        port_end   = 0u;
     const uint8_t* allow_reg1 = nullptr;
     const uint8_t* allow_reg2 = nullptr;
     uint64_t       reg_acc[kNavalMemoWords]{};
     uint16_t       path_ids[kNavalMemoMaxLen]{};
+    template<class HasPort> bool portsMatch(HasPort live) const noexcept {
+        for (unsigned i=path_len;i<port_end;++i)
+            if (live(path_ids[i]) != (i<open_end)) return false;
+        return true;
+    }
+};
+static_assert(kNavalMemoMaxLen<=255 && sizeof(NavalMemoEntry)==424);
+
+// A spur never shortens a route but it can change which equal-cost route
+// the original binary heap selects. Capture both admitted and rejected land
+// neighbors, including those NOT on the output path. No per-query allocation.
+struct NavalPortWitness {
+    uint16_t ids[kNavalMemoMaxLen];
+    unsigned open=0, closed=kNavalMemoMaxLen;
+    bool complete=true;
+    void record(int32_t id,bool allowed) noexcept {
+        if (open>=closed || uint32_t(id)>0xffffu) { complete=false; return; }
+        ids[allowed ? open++ : --closed]=static_cast<uint16_t>(id);
+    }
+    bool fits(size_t path) const noexcept { return complete && path<=closed-open; }
+    void store(NavalMemoEntry& m,size_t path) const noexcept {
+        m.path_len=static_cast<uint8_t>(path);
+        m.open_end=static_cast<uint8_t>(path+open);
+        m.port_end=static_cast<uint8_t>(path+open+kNavalMemoMaxLen-closed);
+        if (open) std::memcpy(m.path_ids+path,ids,open*sizeof(*ids));
+        if (closed!=kNavalMemoMaxLen)
+            std::memcpy(m.path_ids+m.open_end,ids+closed,(kNavalMemoMaxLen-closed)*sizeof(*ids));
+    }
 };
 
 struct NavalCompactGraph {
@@ -3325,43 +3357,7 @@ struct NavalCompactGraph {
     uint32_t              reg_words       = 0u;
     std::vector<uint64_t> reg_adj;
 
-    const uint8_t*        port_mgr_key   = nullptr;
-    const uint8_t*        port_b_key     = nullptr;
-    int32_t               port_sz_key    = -1;
-    int64_t               port_msk_key   = -1;
-    uint8_t               port_psl_key   = 0u;
-    uint64_t              port_hour_key  = 0ULL;
-    uint64_t              port_bits_gen  = 0ULL;
-    std::vector<uint64_t> port_bits;
-
     std::vector<NavalMemoEntry> memo;
-
-    __declspec(noinline) void RebuildPortBits(
-        const uint8_t* port_mgr, const uint8_t* port_b, int32_t port_sz,
-        int64_t port_msk, uint8_t port_psl, uint64_t cur_hour) noexcept {
-        const size_t nwords = static_cast<size_t>((num_provs + 63) >> 6);
-        port_bits.assign(nwords, 0ULL);
-        if (port_b && port_msk >= 0) {
-            const int64_t total_b = port_msk + 1 + static_cast<int64_t>(port_psl);
-            const uint8_t* b = port_b;
-            const uint8_t* const end_b = port_b + total_b * 0x18;
-            for (; b < end_b; b += 0x18) {
-                if (b[4] != 0u && b[4] != 0xFFu && *reinterpret_cast<const uint64_t*>(b + 0x10) != 0ULL) {
-                    const int32_t pid = *reinterpret_cast<const int32_t*>(b + 8);
-                    if (static_cast<uint32_t>(pid) < static_cast<uint32_t>(num_provs)) {
-                        port_bits[static_cast<size_t>(pid) >> 6u] |= (1ULL << (static_cast<uint32_t>(pid) & 63u));
-                    }
-                }
-            }
-        }
-        port_mgr_key  = port_mgr;
-        port_b_key    = port_b;
-        port_sz_key   = port_sz;
-        port_msk_key  = port_msk;
-        port_psl_key  = port_psl;
-        port_hour_key = cur_hour;
-        ++port_bits_gen;
-    }
 
     __declspec(noinline) void Rebuild(
         const uint8_t* const* provs_arr, int32_t n_provs, const uint8_t* sea_obj, uint64_t sess_epoch) noexcept {
@@ -3522,11 +3518,6 @@ struct NavalCompactGraph {
         sea_key       = sea_obj;
         num_provs     = n_provs;
         session_epoch = sess_epoch;
-        port_mgr_key  = nullptr;
-        port_b_key    = nullptr;
-        port_sz_key   = -1;
-        port_msk_key  = -1;
-        port_hour_key = 0ULL;
         ++rebuild_gen;
     }
 };
@@ -3719,10 +3710,6 @@ void __fastcall DetourFindNavalPath(
             : (g_naval_has_port(provs[v]) != 0u);
     };
 
-    auto prov_has_port = [&](int32_t v) noexcept -> bool {
-        return prov_has_port_live(v);
-    };
-
     const bool use_canal_mask = g_e4_naval_opt && !ng.canals_overflow;
     uint32_t canal_mask = 0u;
     if (use_canal_mask) {
@@ -3756,7 +3743,7 @@ void __fastcall DetourFindNavalPath(
                     if (acc == 2u || (avoid_yellow && acc == 1u)) return false;
                 }
             }
-            if (pv.is_land && !((v == goal_id) ? prov_has_port_live(v) : prov_has_port(v))) return false;
+            if (pv.is_land && !prov_has_port_live(v)) return false;
             return true;
         };
         if (!is_prov_enterable(goal_id)) {
@@ -3826,7 +3813,6 @@ void __fastcall DetourFindNavalPath(
 
         const NavalMemoEntry& me = ng.memo[memo_slot];
         if (me.epoch == memo_epoch &&
-            me.found != 0u &&
             me.path_len > 0u &&
             me.start_id == start_id &&
             me.goal_id == goal_id &&
@@ -3836,15 +3822,7 @@ void __fastcall DetourFindNavalPath(
             me.allow_reg2 == allow_reg2 &&
             (!check_reg || std::memcmp(me.reg_acc, reg_acc_snap, sizeof(reg_acc_snap)) == 0)) {
             const uint16_t plen = me.path_len;
-            bool ports_ok = true;
-            for (uint16_t i = 1u; i < plen; ++i) {
-                const int32_t pid = me.path_ids[i];
-                if (s_provs[pid].is_land != 0u && !prov_has_port_live(pid)) {
-                    ports_ok = false;
-                    break;
-                }
-            }
-            if (ports_ok) {
+            if (me.portsMatch(prov_has_port_live)) {
                 IncE4NavMemoHits();
                 NavalNode24 chain[kNavalMemoMaxLen];
                 for (uint16_t i = 0u; i < plen; ++i) {
@@ -3953,6 +3931,7 @@ void __fastcall DetourFindNavalPath(
     uint32_t* const       stamp = sc.stamp;
     NavalNode12* const    nodes = sc.nodes;
     NavalHeapEntry*       heap  = sc.heap;
+    NavalPortWitness ports;
 
     stamp[start_id] = tag_closed;
     nodes[start_id] = NavalNode12{ 0u, 0u, 0xFFFFFFFFu };
@@ -4007,15 +3986,14 @@ void __fastcall DetourFindNavalPath(
                     const int32_t pid = sc.path_rev[plen - 1u - i];
                     chain[i] = NavalNode24{ provs[pid], (i > 0u) ? &chain[i - 1u] : nullptr, 0u, 0u };
                 }
-                if (memo_eligible && ids_fit_u16) {
+                if (memo_eligible && ids_fit_u16 && ports.fits(plen)) {
                     NavalMemoEntry& me = ng.memo[memo_slot];
                     me.epoch      = memo_epoch;
                     me.start_id   = start_id;
                     me.goal_id    = goal_id;
                     me.canal_mask = canal_mask;
                     me.flags      = q_flags;
-                    me.found      = 1u;
-                    me.path_len   = static_cast<uint16_t>(plen);
+                    ports.store(me,plen);
                     me.allow_reg1 = allow_reg1;
                     me.allow_reg2 = allow_reg2;
                     if (check_reg) std::memcpy(me.reg_acc, reg_acc_snap, sizeof(reg_acc_snap));
@@ -4064,7 +4042,11 @@ void __fastcall DetourFindNavalPath(
                     if (acc == 2u || (avoid_yellow && acc == 1u)) continue;
                 }
             }
-            if (pv.is_land && !((v == goal_id) ? prov_has_port_live(v) : prov_has_port(v))) continue;
+            if (pv.is_land) {
+                const bool allowed=prov_has_port_live(v);
+                if (memo_eligible) ports.record(v,allowed);
+                if (!allowed) continue;
+            }
 
             uint32_t h;
             if (!v_open) {
@@ -5706,14 +5688,9 @@ void __fastcall DetourResetSupplyWork(uint8_t* self) noexcept {
 
 using FnMurmurHash3Stream = void(__fastcall*)(uint32_t* h1_ptr, uint32_t* carry_ptr, const uint8_t* data, int32_t len);
 using FnMd5Transform      = void(__fastcall*)(uint8_t* md5_ctx, const uint8_t* block64);
-using FnMpSendChunk       = void(__fastcall*)(void* cmd);
-using FnMpRecvChunk       = void(__fastcall*)(void* xfer, void* chunk_data, int32_t chunk_idx);
 
 FnMurmurHash3Stream g_orig_murmurhash3  = nullptr;
 FnMd5Transform      g_orig_md5_xform    = nullptr;
-FnMpSendChunk       g_orig_mp_send      = nullptr;
-FnMpRecvChunk       g_orig_mp_recv      = nullptr;
-void              (*g_mp_activity_cb)() = nullptr;
 uint32_t            g_wave12_hooked     = 0u;
 
 void __fastcall DetourMurmurHash3Stream(uint32_t* h1_ptr, uint32_t* carry_ptr, const uint8_t* data, int32_t len) noexcept {
@@ -5728,16 +5705,6 @@ void __fastcall DetourMd5Transform(uint8_t* md5_ctx, const uint8_t* block64) noe
         return;
     }
     ckit::crypto::Md5TransformFast(reinterpret_cast<uint32_t*>(md5_ctx), block64);
-}
-
-void __fastcall DetourMpSendChunk(void* cmd) {
-    if (g_mp_activity_cb) g_mp_activity_cb();
-    g_orig_mp_send(cmd);
-}
-
-void __fastcall DetourMpRecvChunk(void* xfer, void* chunk_data, int32_t chunk_idx) {
-    if (g_mp_activity_cb) g_mp_activity_cb();
-    g_orig_mp_recv(xfer, chunk_data, chunk_idx);
 }
 
 FnScriptValFormulaEval g_orig_sv_formula_eval = nullptr;
@@ -9503,6 +9470,7 @@ uint32_t g_unit_ai_accel_hooked = 0u;
 uint32_t g_render_accel_hooked = 0u;
 
 void OnSessionReadOnlyReset() noexcept {
+    heaf::mp::session.invalidate();
     player200::invalidate();
     hoi4_save::FlushSaveSpoolBarrier();
     ResetLptSchedHistory();
@@ -9851,6 +9819,7 @@ void PollCurrentGameWorldLifecycle() noexcept {
         if (g_session_bus.observed_world() != 0u) {
             g_last_gs_countries_ptr.store(0u, std::memory_order_release);
             g_last_gs_tag_idx_ptr.store(0u, std::memory_order_release);
+            heaf::mp::session.invalidate(true);
             g_session_bus.NotifyPreWorldDestroy();
             g_naval_hour_epoch.fetch_add(1u, std::memory_order_acq_rel);
         }
@@ -11009,7 +10978,6 @@ bool InitSimAccel(uintptr_t host_base, const SimAccelConfig& cfg) {
     }
 
     if (cfg.hash_and_mp_accel) {
-        g_mp_activity_cb = cfg.mp_activity_cb;
         if (s.rva_murmurhash3_stream && s.near_murmurhash3_stream >= 5) {
             const uintptr_t addr = host_base + s.rva_murmurhash3_stream;
             const size_t abs_len = sig_x64::AutoComputeNearLen(reinterpret_cast<const uint8_t*>(addr), 24, 14);
@@ -11036,36 +11004,6 @@ bool InitSimAccel(uintptr_t host_base, const SimAccelConfig& cfg) {
                                               reinterpret_cast<void*>(&DetourMd5Transform),
                                               &orig)) {
                 g_orig_md5_xform = reinterpret_cast<FnMd5Transform>(orig);
-                ++g_wave12_hooked;
-                any = true;
-            }
-        }
-        if (g_mp_activity_cb && s.rva_mp_send_chunk && s.near_mp_send_chunk >= 5) {
-            const uintptr_t addr = host_base + s.rva_mp_send_chunk;
-            const size_t abs_len = sig_x64::AutoComputeNearLen(reinterpret_cast<const uint8_t*>(addr), 24, 14);
-            void* orig = nullptr;
-            if (eng::patch::InstallInlineAuto("HOI4_MP_SendChunk",
-                                              addr,
-                                              s.near_mp_send_chunk,
-                                              abs_len ? abs_len : 14,
-                                              reinterpret_cast<void*>(&DetourMpSendChunk),
-                                              &orig)) {
-                g_orig_mp_send = reinterpret_cast<FnMpSendChunk>(orig);
-                ++g_wave12_hooked;
-                any = true;
-            }
-        }
-        if (g_mp_activity_cb && s.rva_mp_recv_chunk && s.near_mp_recv_chunk >= 5) {
-            const uintptr_t addr = host_base + s.rva_mp_recv_chunk;
-            const size_t abs_len = sig_x64::AutoComputeNearLen(reinterpret_cast<const uint8_t*>(addr), 24, 14);
-            void* orig = nullptr;
-            if (eng::patch::InstallInlineAuto("HOI4_MP_RecvChunk",
-                                              addr,
-                                              s.near_mp_recv_chunk,
-                                              abs_len ? abs_len : 14,
-                                              reinterpret_cast<void*>(&DetourMpRecvChunk),
-                                              &orig)) {
-                g_orig_mp_recv = reinterpret_cast<FnMpRecvChunk>(orig);
                 ++g_wave12_hooked;
                 any = true;
             }
@@ -12106,6 +12044,10 @@ SimAccelStats GetSimAccelStats() {
     st.wave25_hooked       = g_wave25_hooked;
     st.wave26_hooked       = g_wave26_hooked;
     st.wave27_hooked       = g_wave27_hooked;
+    st.naval_route = g_orig_naval_astar != nullptr;
+    st.naval_memo = st.naval_route && g_e4_naval_opt;
+    st.rail_route = late_st.rail_route;
+    st.land_route = late_st.land_route;
     st.late_game_hooked    = late_st.hooks_installed;
     st.lpt_sched_hooked    = lpt_st.hooks_installed;
     st.supply_pwch_hooked  = g_supply_pwch_hooked;
@@ -16262,7 +16204,22 @@ bool RunSameAddressReloadLifecycleTest() {
            (hoi4_accel::GetSparseRetainActiveCountForTest() == 0);
 }
 
-bool RunMpOosRegressionUnitTests() {
+bool RunNavalTieParityTest() {
+    {
+        NavalMemoEntry m;
+        NavalPortWitness ports;
+        ports.record(65535,true);
+        ports.record(9,false);
+        if (!ports.fits(126) || ports.fits(127)) return false;
+        ports.store(m,126);
+        if (!m.portsMatch([](int id){return id==65535;}) ||
+            m.portsMatch([](int){return true;}) || m.portsMatch([](int){return false;})) return false;
+        ports.record(65536,false);
+        if (ports.fits(1)) return false;
+        NavalPortWitness full;
+        for (unsigned i=0;i<=kNavalMemoMaxLen;++i) full.record(int(i),i%2==0);
+        if (full.fits(0)) return false;
+    }
     {
         static const uint8_t* const* const* s_hdr_tie = nullptr;
         static std::vector<int32_t> s_tie_path;
@@ -16356,6 +16313,64 @@ bool RunMpOosRegressionUnitTests() {
                              s_tie_path[1] == 2 &&
                              s_tie_path[2] == 0);
 
+        // A non-destination land port is a dead end. Even so, entering
+        // the heap changes who wins an equal-cost tie between 1 and 2.
+        *reinterpret_cast<int32_t*>(g[0]+0x7C)=3;
+        g[3][0xD2]=1;
+        *reinterpret_cast<int32_t*>(g[3]+0xC8)=0;
+        set_edge(3,0,0,100000LL);
+        *reinterpret_cast<int32_t*>(g[3]+0x7C)=1;
+        alignas(16) uint8_t mgr[0x40]{},bucket[2*0x18]{};
+        *reinterpret_cast<uint8_t**>(gs+0x698)=mgr;
+        *reinterpret_cast<uint8_t**>(mgr+0x28)=bucket;
+        *reinterpret_cast<int32_t*>(mgr+0x30)=1;
+        mgr[0x38]=1;
+        bucket[4]=1;
+        *reinterpret_cast<int32_t*>(bucket+8)=3;
+        auto path=[&](bool reset) {
+            if (reset) t_naval_graph.provs_key=nullptr;
+            s_tie_path.clear();
+            DetourFindNavalPath(provs[0],provs[5],nullptr,6,nav_ctx);
+            return s_tie_path.size()==3 && s_tie_path.front()==5 && s_tie_path.back()==0
+                ? s_tie_path[1] : -1;
+        };
+        const auto absent=path(true);
+        *reinterpret_cast<uint64_t*>(bucket+0x10)=0x1234;
+        const auto enabledWarm=path(false),enabledCold=path(true);
+        *reinterpret_cast<uint64_t*>(bucket+0x10)=0;
+        const auto disabledWarm=path(false),disabledCold=path(true);
+        bool sweep=true;
+        unsigned compared=0, reused=0;
+        // Change the ordering of the two competitors and the dead end.
+        // A fresh TLS graph is the reference for a worker with no prior query.
+        int order[]={1,2,3};
+        do {
+            for (int i=0;i<3;++i) set_edge(0,i,order[i],100000LL);
+            for (int region=0;region<=1;++region) {
+                nav_ctx[0x18]=static_cast<uint8_t>(region);
+                for (int first=0;first<=1;++first) {
+                    *reinterpret_cast<uint64_t*>(bucket+0x10)=first;
+                    const auto initial=path(true);
+                    t_naval_scratch.path_rev.clear();
+                    const auto same=path(false);
+                    // Fresh search populates path_rev. Memo reconstruction does not.
+                    if (t_naval_scratch.path_rev.empty()) ++reused;
+                    *reinterpret_cast<uint64_t*>(bucket+0x10)=1-first;
+                    const auto warm=path(false), cold=path(true);
+                    g_e4_naval_opt=false;
+                    const auto direct=path(false);
+                    g_e4_naval_opt=true;
+                    sweep=sweep && initial>0 && same==initial && cold>0 && warm==cold && direct==cold;
+                    ++compared;
+                }
+            }
+        } while (std::next_permutation(order,order+3));
+        std::printf("[NAV] mixed order/region/port: equal=%u cases=%u stable hits=%u\n",
+                    unsigned(sweep),compared,reused);
+        const bool port_ok=sweep && compared==24 && reused==compared && absent==2 && enabledCold==1 && disabledCold==2 &&
+                           enabledWarm==enabledCold && disabledWarm==disabledCold;
+        std::printf("[%s] naval off-path port: old=%d on(warm=%d cold=%d) off(warm=%d cold=%d)\n",
+                    port_ok?"PASS":"FAIL",absent,enabledWarm,enabledCold,disabledWarm,disabledCold);
         delete[] gs;
         t_naval_graph.provs_key = nullptr;
         g_gamestate_slot    = saved_gs;
@@ -16365,11 +16380,17 @@ bool RunMpOosRegressionUnitTests() {
         g_naval_reconstruct = saved_rec;
         g_e3_naval_path_opt = saved_e3;
         g_e4_naval_opt      = saved_e4;
+        if (!port_ok) return false;
         if (!tie_ok) {
             printf("[FAIL] DetourFindNavalPath vanilla binary-heap tie-break mismatch\n");
             return false;
         }
     }
+    return true;
+}
+
+bool RunMpOosRegressionUnitTests() {
+    if (!RunNavalTieParityTest()) return false;
 
     {
         const char* kstr = "hit";

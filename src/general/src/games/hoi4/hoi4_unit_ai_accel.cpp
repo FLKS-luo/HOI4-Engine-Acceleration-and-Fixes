@@ -1,6 +1,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#ifdef HEAF_MP_TESTS
+#include "test_mp_work.h"
+#endif
 #include <emmintrin.h>
 #include <intrin.h>
 
@@ -3306,6 +3309,32 @@ bool TestCounterPrngAndAttrition() noexcept {
         }
     }
 
+#ifdef HEAF_MP_TESTS
+    // Fixed counter assigned per test input; never race a shared game RNG.
+    // Separate from proving how the host engine assigns counters to tasks.
+    struct Loss {
+        uint32_t counter{};
+        int32_t lost[13]{};
+        bool operator==(const Loss&) const =default;
+    };
+    auto batch=[](unsigned i,bool reference) {
+        Loss output{};
+        output.counter=0xffffff00u+i*13u; // includes wrap in an active sequence
+        const uint32_t seed=0x9f17u+i%5;
+        for (int j=0;j<13;++j) {
+            const int64_t attr=j%3?31231:0;
+            const int64_t rel=j%4?int64_t((i+53)*j%100000):100000;
+            const int32_t n=int32_t(i%29)+1;
+            bool skipped=false;
+            output.lost[j]=reference
+                ? RefAttritionLostCount(attr,100000,100000,rel,n,seed,output.counter)
+                : ComputeExactAttritionLostCount(attr,rel,n,seed,output.counter,skipped);
+        }
+        return output;
+    };
+    for (unsigned i=0;i<257;++i) if (!(batch(i,true)==batch(i,false))) return false;
+    if (!mp_work::replay("attrition-fixed-counters",[&](unsigned i){return batch(i,false);})) return false;
+#endif
     static constexpr int64_t kSubOneAmts[] = {-1000000LL, -100000LL, -1LL, 0LL, 1LL, 50000LL, 99999LL};
     for (int64_t amt_fp : kSubOneAmts) {
         if (!(amt_fp < 100000LL)) return false;

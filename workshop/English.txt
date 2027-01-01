@@ -5,6 +5,15 @@ HEAF is a native C++20 performance plugin for Windows x64, designed for vanilla 
 
 HEAF loads through version.dll. It does not replace hoi4.exe or modify game or mod scripts. No prerequisite mods are required.
 
+[h2]Installation and use[/h2]
+[b]Subscribing only downloads the files. Choose 1 for a first install or an upgrade from r215. No playset entry is required.[/b]
+[olist]
+[*]In the launcher's mod list, select Show in folder. Keep the folder open and close the game and launcher. If you enabled scheduled ZIP updates, disable them first with 取消自动更新.bat from the old package.
+[*]Run [b]HEAF.bat[/b] and choose [b]1[/b] to install or update now. Check the folder containing hoi4.exe and type [b]YES[/b]. Choose [b]2[/b] for status and conflicts. See README_INSTALL.txt for manual installation.
+[*][b]Optional: sync on exit.[/b] Run the menu again. Choose [b]4[/b] to enable HEAF.ExitSync.exe or [b]5[/b] to disable it. If Steam has already downloaded a newer signed build at startup, the local helper backs up and updates HEAF after the game and launcher close. [b]Changes take effect on the next launch.[/b] No network access or scheduled tasks.
+[*]To uninstall, choose [b]3[/b] before unsubscribing. Unsubscribing alone does not remove the installed files.
+[/olist]
+
 [h2]Core technology[/h2]
 [list]
 [*][b]Multicore scheduling and hybrid CPUs[/b]
@@ -16,27 +25,18 @@ Reuse valid routes and reduce repeated searches and sorting. Naval routes also r
 [*][b]Simulation and display scheduling[/b]
 At speed 5, simulation and foreground refreshes run on separate schedules to reduce extra waits when panning the map, switching views and issuing orders.
 [*][b]Large mods and AI workloads[/b]
-Faster front orders, reinforcement, template scoring and equipment lookups, with less repeated work on triggers, events, modifiers and country flags. Includes targeted work for large mods such as 黄粱一梦 and 帝国雄心.
+Faster front orders, reinforcement, template scoring and equipment lookups, with less repeated work on triggers, events, modifiers and country flags. Includes targeted work for large mods such as 黄粱一梦 and 帝国雄心：拓展.
 [*][b]Loading and autosaves[/b]
 Cache file paths, resource lookups and compiled shaders. In single player, offload eligible save writes to a background thread and wait for completion before exit.
 [/list]
 
-[h2]Multiplayer and compatibility[/h2]
+[h2]Compatibility[/h2]
 [b]The game handles file transfers. No manual toggle is needed.[/b]
-With an unknown count or multiple players, new saves use native writes and visual skips are disabled. Match game versions, mod order and HEAF revisions. Joining, starting and long-term synchronization on two PCs still need testing.
+With an unknown count or multiple players, new saves use native writes and visual skips are disabled. Before multiplayer, both players should use [b]1[/b] to update and check the game version, checksum, mod order and loaded HEAF revision. Joining, starting and long-term synchronization on two PCs still need testing.
 
 [b]Windows x64 | HOI4 1.20.2.1.0f3f (cd8b) | HEAF v1.0.3 r217[/b]
 
 HEAF checks engine interfaces at startup and skips incompatible optimizations. Results vary with CPU, campaign and mod list. Do not combine with HOI4-MT or another native accelerator.
-
-[h2]Installation and use[/h2]
-[b]Subscribing downloads the files. Install once before playing. No playset entry is required.[/b]
-[olist]
-[*]Select Show in folder in the launcher. Keep the folder open, then close the game and launcher. If you enabled scheduled ZIP updates, disable them first with 取消自动更新.bat in the old package.
-[*]Run [b]HEAF.bat[/b]. Choose [b]1[/b] to install or update. Check the folder containing hoi4.exe and type [b]YES[/b]. Choose [b]2[/b] to check for conflicts only. See README_INSTALL.txt for manual installation.
-[*][b]Optional: sync on exit.[/b] Run the menu again and choose [b]4[/b] to enable HEAF.ExitSync.exe or [b]5[/b] to disable it. If Steam has already downloaded a newer signed build at game startup, the local helper backs up and updates HEAF after the game and launcher close. [b]Changes take effect on the next launch.[/b] No network access or scheduled task. To update before multiplayer, choose [b]1[/b] instead.
-[*]To uninstall, choose [b]3[/b] before unsubscribing. Unsubscribing alone does not remove the installed files.
-[/olist]
 
 Independently built from nsYW’s HOI4-Perf-Accelerator and its SDKs. Thanks to the upstream authors and contributors.
 [url=https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/tree/v1.0.3-r217]Core source and build instructions[/url] | [url=https://github.com/FLKS-luo/HOI4-Engine-Acceleration-and-Fixes/issues]Report an issue[/url]

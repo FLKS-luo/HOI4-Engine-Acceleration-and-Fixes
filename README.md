@@ -3,7 +3,7 @@
 
 面向《钢铁雄心 IV》的独立引擎插件。重点减少开局加载、战时补给与寻路、每日结算和存档时的重复计算。原版可直接使用，不要求安装任何其他模组。
 
-**适用范围：** Windows x64 · HOI4 1.20.2.1.0f3f（cd8b）· r217 目前为离线验收候选，双端联机尚待实测。实际改善取决于处理器、战局和模组组合。
+**适用范围：** Windows x64 · HOI4 1.20.2.1.0f3f（cd8b）· r217 已完成离线检查，双端联机尚待实测。实际改善取决于处理器、战局和模组组合。
 
 ## HEAF v1.0.3 · r217
 
@@ -63,14 +63,14 @@
 | 稳定性 | 防护部分界面空引用和缺失引用，切换对局时清理缓存；启动时检查引擎接口，跳过不匹配的优化。 |
 | 安装与维护 | 自动识别工坊同库游戏目录，支持冲突检查、接管前备份、失败回退、手动更新、可选签名自动更新和卸载还原。 |
 
-另针对作者的《黄粱一梦》及其衍生系列、《帝国雄心》等高负载 MOD 做了额外优化，以改善大型战局的运行流畅度。
+另针对作者的《黄粱一梦》及其衍生系列、《帝国雄心:拓展》等高负载 MOD 做了额外优化，以改善大型战局的运行流畅度。
 
 ## 独立 Windows ZIP 更新与卸载
 
 - **手动更新**：关闭游戏和启动器，双击 `更新.bat`。也可以下载新版完整包，解压后在新文件夹中运行它。
 - **自动更新**：仅在输入 `AUTO` 后启用。当前 Windows 用户的计划任务每天检查一次 GitHub 最新正式版。如需查看结果，在资源管理器地址栏输入 %LOCALAPPDATA%\HOI4 Engine Accelerator\last-update.log。只替换通过签名清单校验的加载器和核心。游戏运行中、网络不可用或发现其他插件时会暂缓。不会代替你升级安装器。
 - **取消自动更新**：运行 `取消自动更新.bat`，输入 `YES`。重新选择普通安装不会撤销已有授权。
-- **卸载**：关闭游戏和启动器，先运行 `自动卸载.bat` 并确认，再取消工坊订阅。卸载会撤销授权并尝试恢复接管前的文件。若仍有其他插件，可能保留共享加载器。
+- **卸载**：关闭游戏和启动器，运行 `自动卸载.bat` 并确认。卸载会撤销授权并尝试恢复接管前的文件。若仍有其他插件，可能保留共享加载器。
 
 ## 遇到问题再看
 
@@ -83,7 +83,7 @@
 
 ## English
 
-**HOI4 Engine Acceleration & Fixes v1.0.3 r217** is a standalone performance plugin for Hearts of Iron IV. It works with the base game and does not require another mod. The release targets Windows x64 and HOI4 1.20.2.1.0f3f (cd8b). This is an offline-tested candidate. Two-PC multiplayer has not yet been tested. Gains vary with hardware, campaigns and mods.
+**HOI4 Engine Acceleration & Fixes v1.0.3 r217** is a standalone performance plugin for Hearts of Iron IV. It works with the base game and does not require another mod. The release targets Windows x64 and HOI4 1.20.2.1.0f3f (cd8b). r217 has passed offline checks. Two-PC multiplayer has not yet been tested. Gains vary with hardware, campaigns and mods.
 
 ### [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3866234882) · Sync on exit
 
@@ -135,14 +135,14 @@ Since r212, HEAF removes the extra foreground frame hold at speed five, optimize
 | Transfers | Use native transfer scheduling, acknowledgements and retries. |
 | Stability | Clear session caches on game changes and skip incompatible optimizations when engine checks fail. |
 
-Additional tuning targets demanding mods, including the author's Echoes of the Reich series and derivatives, as well as 帝国雄心.
+Additional tuning targets demanding mods, including the author's Echoes of the Reich series and derivatives, as well as 帝国雄心：拓展.
 
 ### Standalone Windows ZIP · Updates and removal
 
 - **Manual update:** Close the game and launcher. Run `更新.bat`. For an offline upgrade, run it from the newer extracted package.
 - **Automatic updates:** After explicit authorization, a Windows task checks the latest stable GitHub release daily for the current user. It verifies a signed manifest before replacing the loader and core. A running game, network failure or other plugins can defer updates. Check %LOCALAPPDATA%\HOI4 Engine Accelerator\last-update.log for the last attempt. The installer itself is not replaced.
 - **Stop updates:** Run `取消自动更新.bat` and confirm with `YES`. A standard reinstall does not cancel prior consent.
-- **Uninstall:** Close the game and launcher. Run `自动卸载.bat` before unsubscribing. This revokes automatic updates and attempts to restore prior files. A shared loader may remain for other plugins.
+- **Uninstall:** Close the game and launcher. Run `自动卸载.bat` and confirm. This revokes automatic updates and attempts to restore prior files. A shared loader may remain for other plugins.
 
 If prompted for a folder, select the one containing `hoi4.exe`. If recovery fails, keep the `.hea-` backup folders and `.engine-accelerator.rc`. Report the game and plugin versions with a screenshot of the error, omitting personal information.
 
